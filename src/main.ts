@@ -1,0 +1,1328 @@
+import Phaser from 'phaser';
+import { BattleScene, gameEvents } from './scenes/BattleScene';
+import { gameAudio } from './audio';
+import {
+  BONUS_CARDS,
+  DIFFICULTIES,
+  DIFFICULTY_ORDER,
+  DOCTRINE_CHOICES,
+  ERA_CONFIG,
+  MAPS,
+  MAP_ORDER,
+  PLAYER_FACTIONS,
+  PLAYER_FACTION_ORDER,
+  PLAYER_UNIT_BLUEPRINTS,
+  RECRUITABLE_UNIT_ORDER,
+  REPAIR_WOOD_COST,
+  TOWER_BLUEPRINTS,
+  WONDER_HEAL_AMOUNT,
+  WONDER_MAX_HP,
+  isEraAtLeast,
+} from './mapData';
+import {
+  AchievementId,
+  BattleSetupConfig,
+  BonusCardId,
+  CommanderCalloutPayload,
+  DifficultyId,
+  EraDoctrine,
+  HudSnapshot,
+  MapId,
+  MetaUpgradeId,
+  PlayerFactionId,
+  PlayerUnitKind,
+  TowerKind,
+} from './types';
+import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_ORDER,
+  CAMPAIGN_STAGES,
+  META_UPGRADES,
+  META_UPGRADE_ORDER,
+  getTotalCampaignStars,
+  getUnlockedAchievementsCount,
+  hydrateProgressionFromPlatform,
+  loadProgressionSync,
+  purchaseMetaUpgrade,
+} from './progression';
+
+const WEATHER_ICON_SUN_SVG =
+  '<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="2" fill="#fde047"/><rect x="6" y="13" width="4" height="2" fill="#fde047"/><rect x="1" y="6" width="2" height="4" fill="#fde047"/><rect x="13" y="6" width="2" height="4" fill="#fde047"/><rect x="3" y="3" width="2" height="2" fill="#fbbf24"/><rect x="11" y="3" width="2" height="2" fill="#fbbf24"/><rect x="3" y="11" width="2" height="2" fill="#fbbf24"/><rect x="11" y="11" width="2" height="2" fill="#fbbf24"/><rect x="5" y="5" width="6" height="6" fill="#facc15"/><rect x="6" y="6" width="4" height="4" fill="#fef08a"/></svg>';
+
+const WEATHER_ICON_RAIN_SVG =
+  '<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges"><rect x="4" y="2" width="6" height="2" fill="#cbd5e1"/><rect x="2" y="4" width="11" height="4" fill="#94a3b8"/><rect x="4" y="4" width="7" height="2" fill="#e2e8f0"/><rect x="3" y="10" width="2" height="3" fill="#38bdf8"/><rect x="7" y="11" width="2" height="3" fill="#7dd3fc"/><rect x="11" y="10" width="2" height="3" fill="#38bdf8"/></svg>';
+
+function $(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing DOM element #${id}`);
+  return el;
+}
+
+async function boot(): Promise<void> {
+  try {
+    await document.fonts.ready;
+  } catch {
+    // Proceed even if font API is unavailable
+  }
+
+  const battleScene = new BattleScene();
+
+  const gameContainer = $('game-container');
+  const initialW = gameContainer.clientWidth || window.innerWidth;
+  const initialH = gameContainer.clientHeight || window.innerHeight;
+
+  const game = new Phaser.Game({
+    type: Phaser.AUTO,
+    parent: 'game-container',
+    backgroundColor: '#1a1612',
+    pixelArt: true,
+    antialias: false,
+    roundPixels: true,
+    scale: {
+      mode: Phaser.Scale.RESIZE,
+      autoCenter: Phaser.Scale.NO_CENTER,
+      width: initialW,
+      height: initialH,
+    },
+    scene: [battleScene],
+  });
+
+  gameAudio.bindPhaserGame(game);
+
+  let orientationTimer: number | null = null;
+  const syncViewportResize = (): void => {
+    if (!game.isBooted) return;
+    const cw = Math.max(1, Math.round(gameContainer.clientWidth || window.innerWidth));
+    const ch = Math.max(1, Math.round(gameContainer.clientHeight || window.innerHeight));
+    if (game.scale.width !== cw || game.scale.height !== ch) {
+      game.scale.resize(cw, ch);
+    }
+    battleScene.requestRelayout();
+  };
+
+  const scheduleViewportSync = (): void => {
+    requestAnimationFrame(syncViewportResize);
+    if (orientationTimer !== null) {
+      window.clearTimeout(orientationTimer);
+    }
+    orientationTimer = window.setTimeout(() => {
+      orientationTimer = null;
+      syncViewportResize();
+    }, 180);
+  };
+
+  window.addEventListener('orientationchange', scheduleViewportSync);
+  window.visualViewport?.addEventListener('resize', scheduleViewportSync);
+
+  game.events.once('ready', () => {
+    const canvas = game.canvas;
+    if (canvas) {
+      canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+      });
+    }
+    scheduleViewportSync();
+  });
+
+  // DOM Elements
+  const hudLayer = $('hud-layer');
+  const titleOverlay = $('title-overlay');
+  const endOverlay = $('end-overlay');
+  const doctrineOverlay = $('doctrine-overlay');
+  const doctrineTitle = $('doctrine-title');
+  const doctrineSubtitle = $('doctrine-subtitle');
+  const doctrineOptions = $('doctrine-options');
+  const btnDoctrineCancel = $('btn-doctrine-cancel') as HTMLButtonElement;
+  const bonusCardOverlay = $('bonus-card-overlay');
+  const bonusCardTitle = $('bonus-card-title');
+  const bonusCardOptions = $('bonus-card-options');
+  const ruinOverlay = $('ruin-overlay');
+  const ruinCardBox = $('ruin-card-box');
+  const ruinTag = $('ruin-tag');
+  const ruinTitle = $('ruin-title');
+  const ruinIcon = $('ruin-icon') as HTMLImageElement;
+  const ruinDesc = $('ruin-desc');
+  const btnRuinOk = $('btn-ruin-ok') as HTMLButtonElement;
+  const bannerToast = $('banner-toast');
+
+  const hudFactionBadge = $('hud-faction-badge');
+  const hudFactionEmblem = $('hud-faction-emblem');
+  const hudFactionName = $('hud-faction-name');
+  const hudTurn = $('hud-turn');
+  const hudWave = $('hud-wave');
+  const hudNextWave = $('hud-next-wave');
+  const hudNextWaveIcon = $('hud-next-wave-icon') as HTMLImageElement;
+  const hudNextWaveText = $('hud-next-wave-text');
+  const hudWeather = $('hud-weather');
+  const hudWeatherIcon = $('hud-weather-icon');
+  const hudWeatherText = $('hud-weather-text');
+  const hudHp = $('hud-hp');
+  const hudHpBar = $('hud-hp-bar');
+  const hudGold = $('hud-gold');
+  const hudWood = $('hud-wood');
+  const hudEra = $('hud-era');
+  const hudPhase = $('hud-phase');
+  const infoStrip = $('info-strip');
+
+  const titleBestWave = $('title-best-wave');
+  const titleMedals = $('title-medals');
+  const factionCardsEl = $('faction-cards');
+  const mapCardsEl = $('map-cards');
+  const difficultyPillsEl = $('difficulty-pills');
+  const difficultyHintEl = $('difficulty-hint');
+
+  const commanderCallout = $('commander-callout');
+  const calloutText = $('callout-text');
+  const achievementToast = $('achievement-toast');
+  const achToastIcon = $('ach-toast-icon') as HTMLImageElement;
+  const achToastText = $('ach-toast-text');
+
+  const campaignOverlay = $('campaign-overlay');
+  const campaignStarsPill = $('campaign-stars-pill');
+  const campaignStageList = $('campaign-stage-list');
+  const btnCampaignClose = $('btn-campaign-close') as HTMLButtonElement;
+
+  const legendsOverlay = $('legends-overlay');
+  const legendsMedalsPill = $('legends-medals-pill');
+  const tabUpgrades = $('tab-upgrades') as HTMLButtonElement;
+  const tabAchievements = $('tab-achievements') as HTMLButtonElement;
+  const legendsUpgradesPane = $('legends-upgrades-pane');
+  const legendsAchievementsPane = $('legends-achievements-pane');
+  const btnLegendsClose = $('btn-legends-close') as HTMLButtonElement;
+
+  const contextMenu = $('context-menu');
+  const ctxTitle = $('ctx-title');
+  const ctxOptions = $('ctx-options');
+  const ctxClose = $('ctx-close') as HTMLButtonElement;
+
+  const btnStart = $('btn-start') as HTMLButtonElement;
+  const btnContinue = $('btn-continue') as HTMLButtonElement;
+  const savedBattleMeta = $('saved-battle-meta');
+  const btnCampaign = $('btn-campaign') as HTMLButtonElement;
+  const btnCampaignSub = $('btn-campaign-sub');
+  const btnLegends = $('btn-legends') as HTMLButtonElement;
+  const btnLegendsSub = $('btn-legends-sub');
+  const btnNextStage = $('btn-next-stage') as HTMLButtonElement;
+  const btnEndless = $('btn-endless') as HTMLButtonElement;
+  const btnRestart = $('btn-restart') as HTMLButtonElement;
+  const btnMainMenu = $('btn-main-menu') as HTMLButtonElement;
+  const btnRepair = $('btn-repair') as HTMLButtonElement;
+  const btnTrap = $('btn-trap') as HTMLButtonElement;
+  const btnRally = $('btn-rally') as HTMLButtonElement;
+  const btnAdvanceEra = $('btn-advance-era') as HTMLButtonElement;
+  const btnUndo = $('btn-undo') as HTMLButtonElement;
+  const btnNextUnit = $('btn-next-unit') as HTMLButtonElement;
+  const btnSpeed = $('btn-speed') as HTMLButtonElement;
+  const btnEndTurn = $('btn-end-turn') as HTMLButtonElement;
+  const btnMusic = $('btn-music') as HTMLButtonElement;
+  const btnSfx = $('btn-sfx') as HTMLButtonElement;
+
+  const endTitle = $('end-title');
+  const endStars = $('end-stars');
+  const endSubtitle = $('end-subtitle');
+  const endMedals = $('end-medals');
+  const endAchievements = $('end-achievements');
+  const statWaves = $('stat-waves');
+  const statKills = $('stat-kills');
+  const statEra = $('stat-era');
+  const statBestWave = $('stat-best-wave');
+
+  let sceneReady = false;
+  let bannerTimer: number | null = null;
+  let calloutTimer: number | null = null;
+  let achToastTimer: number | null = null;
+  let legendsActiveTab: 'upgrades' | 'achievements' = 'upgrades';
+  let pendingNextCampaignStage: number | null = null;
+  let lastHudTopH = 0;
+  let lastHudBottomH = 0;
+  let lastContextMenuSig = '';
+  let lastDoctrineSig = '';
+  let lastBonusCardSig = '';
+  let lastRuinSig = '';
+  let lastNextWaveSig = '';
+  let lastWeatherSig = '';
+  let lastFactionBadgeId = '';
+  let lastInfoTitle = '';
+  let lastInfoSub = '';
+
+  const topHudEl = $('top-hud');
+  const bottomStackEl = $('bottom-stack');
+  const bottomHudEl = $('bottom-hud');
+  const infoTitleEl = document.createElement('span');
+  infoTitleEl.className = 'info-title';
+  const infoSubEl = document.createElement('span');
+  infoSubEl.className = 'info-sub';
+  infoStrip.replaceChildren(infoTitleEl, infoSubEl);
+
+  // Build Pre-Battle Setup selectors (Faction, Map, Difficulty)
+  const factionButtons = new Map<PlayerFactionId, HTMLButtonElement>();
+  for (const fid of PLAYER_FACTION_ORDER) {
+    const cfg = PLAYER_FACTIONS[fid];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'faction-card';
+    btn.dataset.faction = fid;
+    btn.setAttribute('role', 'radio');
+    btn.style.setProperty('--fac-primary', cfg.primaryHex);
+    btn.style.setProperty('--fac-secondary', cfg.secondaryHex);
+    btn.innerHTML = `
+      <span class="faction-swatch" aria-hidden="true"></span>
+      <span class="faction-info">
+        <span class="faction-name">${cfg.name}</span>
+        <span class="faction-passive">${cfg.passiveShort}</span>
+      </span>
+    `;
+    btn.addEventListener('click', () => {
+      gameAudio.unlockAudio();
+      gameAudio.playSfx('select', 0.8);
+      battleScene.setBattleSetup({ faction: fid });
+    });
+    factionCardsEl.appendChild(btn);
+    factionButtons.set(fid, btn);
+  }
+
+  const mapButtons = new Map<MapId, HTMLButtonElement>();
+  for (const mid of MAP_ORDER) {
+    const m = MAPS[mid];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'map-card';
+    btn.dataset.map = mid;
+    btn.setAttribute('role', 'radio');
+    btn.style.setProperty('--biome-accent', m.biomeAccentHex);
+    btn.innerHTML = `
+      <span class="map-name">${m.name}</span>
+      <span class="map-biome">${m.biomeLabel}</span>
+      <span class="map-sub">${m.shortDesc}</span>
+    `;
+    btn.addEventListener('click', () => {
+      gameAudio.unlockAudio();
+      gameAudio.playSfx('select', 0.8);
+      battleScene.setBattleSetup({ mapId: mid });
+    });
+    mapCardsEl.appendChild(btn);
+    mapButtons.set(mid, btn);
+  }
+
+  const diffButtons = new Map<DifficultyId, HTMLButtonElement>();
+  for (const did of DIFFICULTY_ORDER) {
+    const d = DIFFICULTIES[did];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'diff-pill';
+    btn.dataset.difficulty = did;
+    btn.setAttribute('role', 'radio');
+    btn.textContent = d.label;
+    btn.addEventListener('click', () => {
+      gameAudio.unlockAudio();
+      gameAudio.playSfx('select', 0.8);
+      battleScene.setBattleSetup({ difficulty: did });
+    });
+    difficultyPillsEl.appendChild(btn);
+    diffButtons.set(did, btn);
+  }
+
+  function syncSetupSelectionUI(snap: HudSnapshot): void {
+    titleBestWave.textContent =
+      snap.bestWave > 0 ? `BEST WAVE: ${snap.bestWave}` : 'BEST WAVE: —';
+    titleMedals.textContent = `MEDALS: ${snap.medals}`;
+    btnCampaignSub.textContent = `★ ${snap.totalCampaignStars}/15 STARS`;
+    btnLegendsSub.textContent = `${snap.medals} MEDALS • ${snap.unlockedAchievementsCount}/5`;
+
+    for (const [fid, btn] of factionButtons.entries()) {
+      const sel = fid === snap.playerFaction;
+      btn.classList.toggle('selected', sel);
+      btn.setAttribute('aria-checked', sel ? 'true' : 'false');
+    }
+    for (const [mid, btn] of mapButtons.entries()) {
+      const sel = mid === snap.mapId;
+      btn.classList.toggle('selected', sel);
+      btn.setAttribute('aria-checked', sel ? 'true' : 'false');
+    }
+    for (const [did, btn] of diffButtons.entries()) {
+      const sel = did === snap.difficulty;
+      btn.classList.toggle('selected', sel);
+      btn.setAttribute('aria-checked', sel ? 'true' : 'false');
+    }
+    difficultyHintEl.textContent = DIFFICULTIES[snap.difficulty].shortDesc;
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const hudObserver = new ResizeObserver(() => {
+      if (hudLayer.classList.contains('hud-hidden')) return;
+      const topH = topHudEl.offsetHeight;
+      const bottomH = bottomStackEl.offsetHeight;
+      if (Math.abs(topH - lastHudTopH) > 2 || Math.abs(bottomH - lastHudBottomH) > 2) {
+        lastHudTopH = topH;
+        lastHudBottomH = bottomH;
+        battleScene.requestRelayout();
+      }
+    });
+    hudObserver.observe(topHudEl);
+    hudObserver.observe(bottomStackEl);
+    hudObserver.observe(bottomHudEl);
+  }
+
+  function showBanner(msg: string, kind: 'wave' | 'era' | 'boss' = 'wave'): void {
+    bannerToast.textContent = msg;
+    bannerToast.classList.toggle('era-banner', kind === 'era');
+    bannerToast.classList.toggle('boss-banner', kind === 'boss');
+    bannerToast.classList.add('visible');
+    if (bannerTimer !== null) {
+      window.clearTimeout(bannerTimer);
+    }
+    const duration = kind === 'boss' ? 3800 : kind === 'era' ? 3200 : 2500;
+    bannerTimer = window.setTimeout(() => {
+      bannerToast.classList.remove('visible');
+      bannerTimer = null;
+    }, duration);
+  }
+
+  function showCommanderCallout(payload: CommanderCalloutPayload): void {
+    calloutText.textContent = payload.text;
+    commanderCallout.classList.remove('tone-era', 'tone-boss', 'tone-capture');
+    if (payload.tone === 'era') commanderCallout.classList.add('tone-era');
+    else if (payload.tone === 'boss') commanderCallout.classList.add('tone-boss');
+    else if (payload.tone === 'capture') commanderCallout.classList.add('tone-capture');
+
+    const positionCallout = () => {
+      const topRect = topHudEl.getBoundingClientRect();
+      if (topRect.height > 0) {
+        commanderCallout.style.top = `${Math.ceil(topRect.bottom) + 8}px`;
+      }
+    };
+    positionCallout();
+    requestAnimationFrame(positionCallout);
+    commanderCallout.classList.add('visible');
+
+    if (calloutTimer !== null) {
+      window.clearTimeout(calloutTimer);
+    }
+    calloutTimer = window.setTimeout(() => {
+      commanderCallout.classList.remove('visible');
+      calloutTimer = null;
+    }, 2500);
+  }
+
+  function showAchievementToast(name: string, reward: number, iconPath: string): void {
+    achToastIcon.src = iconPath;
+    achToastText.textContent = `MILESTONE: ${name.toUpperCase()} (+${reward} MEDALS)`;
+    achievementToast.classList.add('visible');
+    if (achToastTimer !== null) {
+      window.clearTimeout(achToastTimer);
+    }
+    achToastTimer = window.setTimeout(() => {
+      achievementToast.classList.remove('visible');
+      achToastTimer = null;
+    }, 3200);
+  }
+
+  function formatStarHtml(stars: number): string {
+    let html = '';
+    for (let i = 1; i <= 3; i++) {
+      html += i <= stars ? '★' : '<span class="empty-star">☆</span>';
+    }
+    return html;
+  }
+
+  function renderCampaignModal(): void {
+    const prog = loadProgressionSync();
+    const totalStars = getTotalCampaignStars(prog);
+    campaignStarsPill.textContent = `★ ${totalStars} / ${CAMPAIGN_STAGES.length * 3}`;
+    campaignStageList.innerHTML = '';
+
+    for (const stage of CAMPAIGN_STAGES) {
+      const unlocked = stage.stage <= prog.unlockedStage;
+      const stars = prog.stageStars[stage.stage] ?? 0;
+      const row = document.createElement('div');
+      row.className = `campaign-stage-node${!unlocked ? ' locked' : ''}${stars > 0 ? ' cleared' : ''}`;
+      row.style.setProperty('--stage-accent', stage.accentHex);
+
+      row.innerHTML = `
+        <div class="stage-left">
+          <span class="stage-num-badge">${stage.stage}</span>
+          <div class="stage-info">
+            <div class="stage-title-line">
+              <span class="stage-name">${stage.name}</span>
+              <span class="stage-stars" aria-label="${stars} of 3 stars">${formatStarHtml(stars)}</span>
+            </div>
+            <span class="stage-meta">${stage.biomeLabel} • ${stage.waves} Waves — ${stage.briefing}</span>
+          </div>
+        </div>
+      `;
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'stage-play-btn';
+      playBtn.disabled = !unlocked || !sceneReady;
+      playBtn.textContent = unlocked ? (stars > 0 ? 'REPLAY' : 'PLAY') : 'LOCKED';
+      playBtn.addEventListener('click', () => {
+        if (!unlocked || !sceneReady) return;
+        gameAudio.unlockAudio();
+        gameAudio.playSfx('select', 0.85);
+        campaignOverlay.classList.add('hud-hidden');
+        battleScene.startCampaignStage(stage.stage);
+      });
+      row.appendChild(playBtn);
+      campaignStageList.appendChild(row);
+    }
+  }
+
+  function renderLegendsModal(): void {
+    const prog = loadProgressionSync();
+    const unlockedCount = getUnlockedAchievementsCount(prog);
+    legendsMedalsPill.textContent = `MEDALS: ${prog.medals}`;
+    tabAchievements.textContent = `ACHIEVEMENTS (${unlockedCount}/${ACHIEVEMENT_ORDER.length})`;
+
+    const showUpgrades = legendsActiveTab === 'upgrades';
+    tabUpgrades.classList.toggle('active', showUpgrades);
+    tabUpgrades.setAttribute('aria-selected', showUpgrades ? 'true' : 'false');
+    tabAchievements.classList.toggle('active', !showUpgrades);
+    tabAchievements.setAttribute('aria-selected', !showUpgrades ? 'true' : 'false');
+    legendsUpgradesPane.classList.toggle('hud-hidden', !showUpgrades);
+    legendsAchievementsPane.classList.toggle('hud-hidden', showUpgrades);
+
+    // Render Meta-Upgrades
+    legendsUpgradesPane.innerHTML = '';
+    for (const id of META_UPGRADE_ORDER) {
+      const cfg = META_UPGRADES[id];
+      const rank = prog.upgrades[id] ?? 0;
+      const isMax = rank >= cfg.maxRank;
+      const nextCost = isMax ? 0 : cfg.costs[rank];
+      const canAfford = !isMax && prog.medals >= nextCost;
+
+      const card = document.createElement('div');
+      card.className = 'upgrade-card';
+      let pipsHtml = '';
+      for (let i = 1; i <= cfg.maxRank; i++) {
+        pipsHtml += `<span class="rank-pip${i <= rank ? ' filled' : ''}"></span>`;
+      }
+
+      card.innerHTML = `
+        <div class="upgrade-top">
+          <img class="upgrade-icon" src="${cfg.iconPath}" alt="${cfg.name}">
+          <div>
+            <div class="upgrade-title">${cfg.name} (${rank}/${cfg.maxRank})</div>
+            <div class="upgrade-effect">${cfg.shortEffect}</div>
+          </div>
+        </div>
+        <div class="upgrade-footer">
+          <div class="rank-pips" aria-label="Rank ${rank} of ${cfg.maxRank}">${pipsHtml}</div>
+        </div>
+      `;
+
+      const buyBtn = document.createElement('button');
+      buyBtn.type = 'button';
+      buyBtn.className = 'upgrade-buy-btn';
+      buyBtn.disabled = isMax || !canAfford;
+      buyBtn.textContent = isMax ? 'MAXED' : `${nextCost} MEDALS`;
+      buyBtn.addEventListener('click', () => {
+        gameAudio.unlockAudio();
+        const res = purchaseMetaUpgrade(id);
+        if (res.ok) {
+          gameAudio.playSfx('tower_build', 0.85);
+          renderLegendsModal();
+          battleScene.refreshHud();
+        }
+      });
+      card.querySelector('.upgrade-footer')?.appendChild(buyBtn);
+      legendsUpgradesPane.appendChild(card);
+    }
+
+    // Render Mini Achievements
+    legendsAchievementsPane.innerHTML = '';
+    for (const id of ACHIEVEMENT_ORDER) {
+      const cfg = ACHIEVEMENTS[id];
+      const unlocked = Boolean(prog.achievements[id]);
+      const row = document.createElement('div');
+      row.className = `achievement-row${unlocked ? ' unlocked' : ''}`;
+      row.innerHTML = `
+        <div class="ach-left">
+          <img class="ach-icon" src="${cfg.iconPath}" alt="${cfg.name}">
+          <div>
+            <div class="ach-name">${cfg.name}</div>
+            <div class="ach-desc">${cfg.description}</div>
+          </div>
+        </div>
+        <span class="ach-badge">${unlocked ? 'UNLOCKED' : `+${cfg.medalReward}M`}</span>
+      `;
+      legendsAchievementsPane.appendChild(row);
+    }
+  }
+
+  function updateAudioButtons(): void {
+    const musicOn = gameAudio.isMusicEnabled();
+    const sfxOn = gameAudio.isSfxEnabled();
+    btnMusic.classList.toggle('off', !musicOn);
+    btnMusic.setAttribute('aria-pressed', musicOn ? 'true' : 'false');
+    btnSfx.classList.toggle('off', !sfxOn);
+    btnSfx.setAttribute('aria-pressed', sfxOn ? 'true' : 'false');
+  }
+
+  gameAudio.onMuteChange(() => {
+    updateAudioButtons();
+  });
+
+  function renderDoctrineModal(snap: HudSnapshot): void {
+    if (!snap.pendingDoctrineEra || snap.screen !== 'playing') {
+      if (lastDoctrineSig !== 'hidden') {
+        lastDoctrineSig = 'hidden';
+        doctrineOverlay.classList.add('hud-hidden');
+      }
+      return;
+    }
+
+    const sig = snap.pendingDoctrineEra;
+    if (sig === lastDoctrineSig) return;
+    lastDoctrineSig = sig;
+
+    doctrineOverlay.classList.remove('hud-hidden');
+    const isClassical = snap.pendingDoctrineEra === 'classical';
+    doctrineTitle.textContent = isClassical ? 'CLASSICAL AGE DOCTRINE' : 'IRON AGE DOCTRINE';
+    doctrineSubtitle.textContent = isClassical
+      ? 'Territory expands to 4 tiles & Cavalry unlocks. Choose your Doctrine:'
+      : 'Territory expands to 5 tiles, Catapult & Great Wonder unlock. Choose your Doctrine:';
+
+    doctrineOptions.innerHTML = '';
+    const choices = DOCTRINE_CHOICES[snap.pendingDoctrineEra];
+    for (const opt of choices) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'doctrine-option';
+      btn.dataset.doctrine = opt.id;
+      btn.innerHTML = `
+        <img class="doctrine-icon" src="${opt.iconPath}" alt="${opt.title}">
+        <span class="doctrine-tag">${opt.tag}</span>
+        <span class="doctrine-name">${opt.title}</span>
+        <span class="doctrine-desc">${opt.description}</span>
+      `;
+      btn.addEventListener('click', () => {
+        battleScene.chooseEraDoctrine(opt.id);
+      });
+      doctrineOptions.appendChild(btn);
+    }
+  }
+
+  function renderBonusCardModal(snap: HudSnapshot): void {
+    if (!snap.pendingBonusCards || snap.pendingBonusCards.length === 0 || snap.screen !== 'playing') {
+      if (lastBonusCardSig !== 'hidden') {
+        lastBonusCardSig = 'hidden';
+        bonusCardOverlay.classList.add('hud-hidden');
+      }
+      return;
+    }
+
+    const sig = `${snap.pendingBonusWave}:${snap.pendingBonusCards.join(',')}`;
+    if (sig === lastBonusCardSig) return;
+    lastBonusCardSig = sig;
+
+    bonusCardOverlay.classList.remove('hud-hidden');
+    bonusCardTitle.textContent = `WAVE ${snap.pendingBonusWave} SURVIVED!`;
+    bonusCardOptions.innerHTML = '';
+
+    for (const cardId of snap.pendingBonusCards) {
+      const cfg = BONUS_CARDS[cardId];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bonus-card-option';
+      btn.dataset.card = cardId;
+      btn.innerHTML = `
+        <img class="doctrine-icon" src="${cfg.iconPath}" alt="${cfg.title}">
+        <span class="doctrine-tag">${cfg.tag}</span>
+        <span class="doctrine-name">${cfg.title}</span>
+        <span class="doctrine-desc">${cfg.description}</span>
+      `;
+      btn.addEventListener('click', () => {
+        battleScene.claimBonusCard(cardId);
+      });
+      bonusCardOptions.appendChild(btn);
+    }
+  }
+
+  function renderRuinModal(snap: HudSnapshot): void {
+    if (!snap.pendingRuinDiscovery || snap.screen !== 'playing') {
+      if (lastRuinSig !== 'hidden') {
+        lastRuinSig = 'hidden';
+        ruinOverlay.classList.add('hud-hidden');
+      }
+      return;
+    }
+
+    const d = snap.pendingRuinDiscovery;
+    const sig = `${d.title}:${d.kind}:${d.description}`;
+    if (sig === lastRuinSig) return;
+    lastRuinSig = sig;
+
+    ruinOverlay.classList.remove('hud-hidden');
+    ruinCardBox.classList.toggle('ambush', d.kind === 'ambush');
+    ruinTag.textContent = d.tag;
+    ruinTitle.textContent = d.title;
+    ruinIcon.src = d.iconPath;
+    ruinIcon.alt = d.title;
+    ruinDesc.textContent = d.description;
+  }
+
+  function renderContextMenu(snap: HudSnapshot): void {
+    if (!snap.activeMenu || snap.phase !== 'player' || snap.screen !== 'playing') {
+      if (lastContextMenuSig !== 'hidden') {
+        lastContextMenuSig = 'hidden';
+        contextMenu.classList.add('hud-hidden');
+        requestAnimationFrame(() => battleScene.requestRelayout());
+      }
+      return;
+    }
+
+    const menuSig =
+      snap.activeMenu.type === 'build'
+        ? `build:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.era}:${snap.gold}:${snap.wood}:${snap.towerWoodMult}:${snap.towerGoldMult}:${snap.playerFaction}:${snap.wonderBuilt}`
+        : snap.activeMenu.type === 'barricade'
+          ? `barricade:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.wood}:${snap.barricadeWoodCost}:${snap.barricadeMaxHp}`
+          : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}`;
+
+    if (menuSig === lastContextMenuSig) {
+      return;
+    }
+    const wasHidden = lastContextMenuSig === 'hidden' || lastContextMenuSig === '';
+    lastContextMenuSig = menuSig;
+
+    contextMenu.classList.remove('hud-hidden');
+    ctxOptions.innerHTML = '';
+    ctxOptions.classList.remove('four-cols');
+    if (wasHidden) {
+      requestAnimationFrame(() => battleScene.requestRelayout());
+    }
+
+    if (snap.activeMenu.type === 'build') {
+      const { col, row, terrainLabel, hasHillBonus } = snap.activeMenu;
+      const discountNotes: string[] = [];
+      if (snap.playerFaction === 'rome') discountNotes.push('ROME +25% HP/-15%W');
+      if (snap.towerGoldMult < 1) discountNotes.push('-20% COST');
+      const discountSuffix = discountNotes.length > 0 ? ` • ${discountNotes.join(' • ')}` : '';
+      ctxTitle.textContent = `BUILD STRUCTURE — ${terrainLabel.toUpperCase()}${hasHillBonus ? ' (+1 RNG)' : ''}${discountSuffix}`;
+
+      const showWonderOption = snap.era === 'iron' && !snap.wonderBuilt;
+      if (showWonderOption) {
+        ctxOptions.classList.add('four-cols');
+      }
+
+      const towerKinds: TowerKind[] = ['watchtower', 'ballista', 'catapult'];
+      for (const kind of towerKinds) {
+        const bp = TOWER_BLUEPRINTS[kind];
+        const unlocked = isEraAtLeast(snap.era, bp.minEra);
+        const woodCost = Math.round(bp.woodCost * snap.towerWoodMult);
+        const goldCost = Math.round(bp.goldCost * snap.towerGoldMult);
+        const canAfford = snap.wood >= woodCost && snap.gold >= goldCost;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ctx-item';
+        btn.disabled = !unlocked || !canAfford;
+
+        const costHtml = unlocked
+          ? `<span class="cost-wood">${woodCost}W</span><span class="cost-gold">${goldCost}G</span>`
+          : `<span class="cost-lock">${ERA_CONFIG[bp.minEra].label}</span>`;
+
+        btn.innerHTML = `
+          <img class="ctx-icon" src="${bp.iconPath}" alt="${bp.name}">
+          <div class="ctx-meta">
+            <span class="ctx-name">${bp.name}</span>
+            <span class="ctx-desc">${bp.shortDesc}</span>
+            <div class="ctx-cost">${costHtml}</div>
+          </div>
+        `;
+
+        btn.addEventListener('click', () => {
+          battleScene.buildTower(kind, col, row);
+        });
+        ctxOptions.appendChild(btn);
+      }
+
+      // Iron Age unique Great Wonder (1 per battle; hidden once built)
+      if (showWonderOption) {
+        const canAffordWonder =
+          snap.gold >= snap.wonderGoldCost && snap.wood >= snap.wonderWoodCost;
+        const wBtn = document.createElement('button');
+        wBtn.type = 'button';
+        wBtn.className = 'ctx-item wonder-item';
+        wBtn.disabled = !canAffordWonder;
+        wBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/great_wonder.png" alt="${snap.wonderName}">
+          <div class="ctx-meta">
+            <span class="ctx-name">${snap.wonderName}</span>
+            <span class="ctx-desc">Wonder • HP ${WONDER_MAX_HP} • +${WONDER_HEAL_AMOUNT} HP/turn</span>
+            <div class="ctx-cost">
+              <span class="cost-wood">${snap.wonderWoodCost}W</span>
+              <span class="cost-gold">${snap.wonderGoldCost}G</span>
+            </div>
+          </div>
+        `;
+        wBtn.addEventListener('click', () => {
+          battleScene.buildWonder(col, row);
+        });
+        ctxOptions.appendChild(wBtn);
+      }
+    } else if (snap.activeMenu.type === 'barricade') {
+      const { col, row } = snap.activeMenu;
+      ctxTitle.textContent = 'ROAD FORTIFICATION — FIELD ENGINEERING';
+
+      const canAfford = snap.wood >= snap.barricadeWoodCost;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ctx-item';
+      btn.disabled = !canAfford;
+      btn.innerHTML = `
+        <img class="ctx-icon" src="assets/sprites/wooden_barricade.png" alt="Wooden Barricade">
+        <div class="ctx-meta">
+          <span class="ctx-name">Wooden Barricade</span>
+          <span class="ctx-desc">HP ${snap.barricadeMaxHp} • Halts enemies on road</span>
+          <div class="ctx-cost"><span class="cost-wood">${snap.barricadeWoodCost} WOOD</span></div>
+        </div>
+      `;
+      btn.addEventListener('click', () => {
+        battleScene.buildBarricade(col, row);
+      });
+      ctxOptions.appendChild(btn);
+    } else if (snap.activeMenu.type === 'recruit') {
+      ctxTitle.textContent = snap.hasRecruitSpace
+        ? 'RECRUIT AT CITADEL (SPAWNS ADJACENT)'
+        : 'CITADEL — NO ADJACENT EMPTY TILE';
+
+      for (const kind of RECRUITABLE_UNIT_ORDER) {
+        const bp = PLAYER_UNIT_BLUEPRINTS[kind];
+        const unlocked = isEraAtLeast(snap.era, bp.minEra);
+        const canAfford = snap.gold >= bp.cost;
+        const persiaBoost =
+          snap.playerFaction === 'persia' && (kind === 'archer' || kind === 'cavalry');
+        const desc = persiaBoost
+          ? `${bp.shortDesc} • MOV ${bp.moveRange + 1}`
+          : bp.shortDesc;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ctx-item';
+        btn.disabled = !unlocked || !canAfford || !snap.hasRecruitSpace;
+
+        const costHtml = unlocked
+          ? `<span class="cost-gold">${bp.cost} GOLD</span>`
+          : `<span class="cost-lock">${ERA_CONFIG[bp.minEra].label}</span>`;
+
+        btn.innerHTML = `
+          <img class="ctx-icon" src="${bp.iconPath}" alt="${bp.name}">
+          <div class="ctx-meta">
+            <span class="ctx-name">${bp.name}</span>
+            <span class="ctx-desc">${desc}</span>
+            <div class="ctx-cost">${costHtml}</div>
+          </div>
+        `;
+
+        btn.addEventListener('click', () => {
+          battleScene.recruitUnit(kind);
+        });
+        ctxOptions.appendChild(btn);
+      }
+    }
+  }
+
+  function syncHud(snap: HudSnapshot): void {
+    const playing = snap.screen === 'playing';
+    const wasHudHidden = hudLayer.classList.contains('hud-hidden');
+    hudLayer.classList.toggle('hud-hidden', !playing);
+    titleOverlay.classList.toggle('hud-hidden', snap.screen !== 'title');
+    if (playing) {
+      campaignOverlay.classList.add('hud-hidden');
+      legendsOverlay.classList.add('hud-hidden');
+      if (wasHudHidden) {
+        requestAnimationFrame(() => battleScene.requestRelayout());
+      }
+    }
+    if (playing || snap.screen === 'title') {
+      endOverlay.classList.add('hud-hidden');
+    }
+
+    // Title screen setup & Continue Battle CTA
+    if (snap.screen === 'title') {
+      syncSetupSelectionUI(snap);
+      const showContinue = snap.hasSavedBattle;
+      btnContinue.classList.toggle('hud-hidden', !showContinue);
+      btnContinue.disabled = !sceneReady || !showContinue;
+      savedBattleMeta.classList.toggle('hud-hidden', !showContinue || !snap.savedBattleSummary);
+      if (showContinue && snap.savedBattleSummary) {
+        savedBattleMeta.textContent = `Saved: ${snap.savedBattleSummary}`;
+      }
+    }
+
+    // Top HUD Faction Badge
+    if (snap.playerFaction !== lastFactionBadgeId) {
+      lastFactionBadgeId = snap.playerFaction;
+      const fac = PLAYER_FACTIONS[snap.playerFaction];
+      hudFactionBadge.style.backgroundColor = fac.primaryHex;
+      hudFactionBadge.style.borderColor = fac.secondaryHex;
+      hudFactionBadge.title = `${fac.name}: ${fac.passiveShort}`;
+      hudFactionEmblem.style.backgroundColor = fac.secondaryHex;
+      hudFactionName.textContent = fac.shortTag;
+    }
+
+    hudTurn.textContent = String(snap.turn);
+    hudWave.textContent = snap.endlessMode ? `${snap.wave} ∞` : `${snap.wave}/${snap.maxWaves}`;
+
+    if (snap.nextWavePreview) {
+      const nw = snap.nextWavePreview;
+      const nwSig = `${nw.waveNum}:${nw.label}:${nw.isBoss}:${nw.isCurrentFinal ?? false}`;
+      if (nwSig !== lastNextWaveSig) {
+        lastNextWaveSig = nwSig;
+        hudNextWaveIcon.src = nw.iconPath;
+        hudNextWaveIcon.alt = nw.label;
+        hudNextWaveText.textContent = nw.isCurrentFinal
+          ? `Final: W${nw.waveNum} - ${nw.label}`
+          : `Next: W${nw.waveNum} - ${nw.label}`;
+        hudNextWave.classList.toggle('boss-next', nw.isBoss);
+      }
+    }
+
+    // Dynamic Weather Badge
+    const wSig = `${snap.weather}:${snap.nextWeatherIn}`;
+    if (wSig !== lastWeatherSig) {
+      lastWeatherSig = wSig;
+      const isRain = snap.weather === 'rain';
+      hudWeather.classList.toggle('rain', isRain);
+      hudWeatherIcon.innerHTML = isRain ? WEATHER_ICON_RAIN_SVG : WEATHER_ICON_SUN_SVG;
+      hudWeatherText.textContent = isRain ? 'RAIN' : 'CLEAR';
+      hudWeather.title = isRain
+        ? `Rain (changes in ${snap.nextWeatherIn}T): Ranged & Towers -1 Range (min 1), Melee +15% Attack`
+        : `Clear Skies (changes in ${snap.nextWeatherIn}T): Normal combat conditions`;
+    }
+
+    hudHp.textContent = `${snap.citadelHp}/${snap.citadelMaxHp}`;
+    const hpPct = Math.max(0, Math.min(100, (snap.citadelHp / snap.citadelMaxHp) * 100));
+    hudHpBar.style.width = `${hpPct}%`;
+    hudHpBar.style.backgroundColor = hpPct > 35 ? '#4caf50' : '#e53935';
+    hudGold.textContent = String(snap.gold);
+    hudWood.textContent = String(snap.wood);
+    hudEra.textContent = snap.eraLabel;
+
+    if (snap.phase === 'player') {
+      hudPhase.textContent = 'PLAYER';
+      hudPhase.classList.remove('enemy');
+    } else if (snap.phase === 'transition') {
+      hudPhase.textContent = 'TOWERS';
+      hudPhase.classList.remove('enemy');
+    } else {
+      hudPhase.textContent = 'ENEMY';
+      hudPhase.classList.add('enemy');
+    }
+
+    if (snap.infoTitle !== lastInfoTitle) {
+      lastInfoTitle = snap.infoTitle;
+      infoTitleEl.textContent = snap.infoTitle;
+    }
+    if (snap.infoSub !== lastInfoSub) {
+      lastInfoSub = snap.infoSub;
+      infoSubEl.textContent = snap.infoSub;
+    }
+
+    // Hoplite Repair contextual button
+    btnRepair.classList.toggle('hud-hidden', !snap.showRepairBtn);
+    if (snap.showRepairBtn) {
+      btnRepair.textContent = `REPAIR (${REPAIR_WOOD_COST}W)`;
+      btnRepair.title = `Repair ${snap.repairTargetLabel} (+25 HP for ${REPAIR_WOOD_COST} Wood)`;
+      btnRepair.disabled = !snap.canAffordRepair;
+    }
+
+    // Sapper Spike Trap contextual button
+    btnTrap.classList.toggle('hud-hidden', !snap.showTrapBtn);
+    if (snap.showTrapBtn) {
+      btnTrap.textContent = snap.trapPlacementMode
+        ? 'CANCEL TRAP'
+        : `SPIKE TRAP (${snap.trapWoodCost}W)`;
+      btnTrap.classList.toggle('active', snap.trapPlacementMode);
+      btnTrap.title = `Place a hidden Spike Trap on an adjacent road tile (${snap.trapWoodCost} Wood)`;
+      btnTrap.disabled = !snap.canAffordTrap && !snap.trapPlacementMode;
+    }
+
+    // Commander Rally Cry active skill button
+    btnRally.classList.toggle('hud-hidden', !snap.showRallyBtn);
+    if (snap.showRallyBtn) {
+      btnRally.textContent =
+        snap.rallyCryCooldown > 0 ? `RALLY (${snap.rallyCryCooldown}T)` : '★ RALLY CRY';
+      btnRally.title =
+        snap.rallyCryCooldown > 0
+          ? `Rally Cry recharging (${snap.rallyCryCooldown} turns left)`
+          : 'Grant all allies within 2 tiles +20% ATK for 1 turn and refresh their actions!';
+      btnRally.disabled = !snap.canUseRally;
+    }
+
+    // Top HUD Advance Era button
+    if (snap.nextEra) {
+      btnAdvanceEra.textContent = `${snap.nextEra.shortLabel} (${snap.nextEra.goldCost}G ${snap.nextEra.woodCost}W)`;
+      btnAdvanceEra.disabled = !snap.canAdvanceEra;
+    } else {
+      btnAdvanceEra.textContent = 'IRON AGE (MAX)';
+      btnAdvanceEra.disabled = true;
+    }
+
+    // Thumb-Zone Bottom Bar buttons
+    const modalOpen =
+      snap.pendingDoctrineEra !== null ||
+      snap.pendingBonusCards !== null ||
+      snap.pendingRuinDiscovery !== null;
+    const canAct = snap.phase === 'player' && !modalOpen;
+    btnUndo.disabled = !snap.canUndo;
+    btnNextUnit.disabled = !canAct || snap.idleUnitCount === 0;
+    btnNextUnit.textContent = snap.idleUnitCount > 0 ? `NEXT (${snap.idleUnitCount})` : 'NEXT UNIT';
+    btnSpeed.textContent = snap.enemySpeed === 2 ? '2x' : '1x';
+    btnSpeed.classList.toggle('speed-2x', snap.enemySpeed === 2);
+    btnSpeed.setAttribute('aria-pressed', snap.enemySpeed === 2 ? 'true' : 'false');
+    btnEndTurn.disabled = !canAct;
+
+    renderContextMenu(snap);
+    renderDoctrineModal(snap);
+    renderBonusCardModal(snap);
+    renderRuinModal(snap);
+    updateAudioButtons();
+  }
+
+  gameEvents.on('scene-ready', () => {
+    sceneReady = true;
+    btnStart.disabled = false;
+    btnStart.textContent = 'START BATTLE';
+    const hasSave = battleScene.hasSavedBattle();
+    btnContinue.classList.toggle('hud-hidden', !hasSave);
+    btnContinue.disabled = !hasSave;
+    void hydrateProgressionFromPlatform().then(() => {
+      battleScene.refreshHud();
+    });
+  });
+
+  gameEvents.on('hud-update', (snap: HudSnapshot) => {
+    syncHud(snap);
+  });
+
+  gameEvents.on('banner', (payload: string | { text: string; kind?: 'wave' | 'era' | 'boss' }) => {
+    if (typeof payload === 'string') {
+      showBanner(payload, 'wave');
+    } else {
+      showBanner(payload.text, payload.kind ?? 'wave');
+    }
+  });
+
+  gameEvents.on('commander-callout', (payload: CommanderCalloutPayload) => {
+    showCommanderCallout(payload);
+  });
+
+  gameEvents.on(
+    'achievement-unlocked',
+    (data: { id: AchievementId; name: string; reward: number; iconPath: string }) => {
+      showAchievementToast(data.name, data.reward, data.iconPath);
+    }
+  );
+
+  gameEvents.on(
+    'game-end',
+    (data: {
+      victory: boolean;
+      wave: number;
+      maxWaves?: number;
+      campaignStage?: number | null;
+      starsEarned?: number;
+      unlockedNextStage?: boolean;
+      medalsEarned?: number;
+      unlockedAchievements?: AchievementId[];
+      endlessMode?: boolean;
+      bestWave?: number;
+      kills: number;
+      turn: number;
+      citadelHp: number;
+      citadelMaxHp?: number;
+      eraLabel?: string;
+    }) => {
+      const maxW = data.maxWaves ?? 10;
+      const stageNum = data.campaignStage ?? null;
+      const stars = data.starsEarned ?? 0;
+      pendingNextCampaignStage =
+        data.victory && stageNum !== null && stageNum < CAMPAIGN_STAGES.length ? stageNum + 1 : null;
+
+      endOverlay.classList.remove('hud-hidden');
+      if (data.victory) {
+        endTitle.textContent = stageNum ? `STAGE ${stageNum} CLEARED!` : 'VICTORY!';
+        endSubtitle.textContent = stageNum
+          ? `All ${maxW} waves repelled! ${pendingNextCampaignStage ? `Stage ${pendingNextCampaignStage} unlocked!` : 'Campaign conquered!'}`
+          : `All ${maxW} waves repelled. Ready for Endless Mode?`;
+        if (stageNum && stars > 0) {
+          endStars.innerHTML = formatStarHtml(stars);
+          endStars.classList.remove('hud-hidden');
+        } else {
+          endStars.classList.add('hud-hidden');
+        }
+        btnNextStage.classList.toggle('hud-hidden', pendingNextCampaignStage === null);
+        if (pendingNextCampaignStage !== null) {
+          const nextCfg = CAMPAIGN_STAGES.find((s) => s.stage === pendingNextCampaignStage);
+          btnNextStage.textContent = nextCfg
+            ? `STAGE ${nextCfg.stage}: ${nextCfg.name.toUpperCase()}`
+            : `NEXT STAGE`;
+        }
+        btnEndless.classList.remove('hud-hidden');
+        btnRestart.classList.add('hud-hidden');
+      } else {
+        endTitle.textContent = 'GAME OVER';
+        endStars.classList.add('hud-hidden');
+        endSubtitle.textContent = data.endlessMode
+          ? `The Citadel fell on Endless Wave ${data.wave}.`
+          : 'The Citadel has fallen to the invaders.';
+        btnNextStage.classList.add('hud-hidden');
+        btnEndless.classList.add('hud-hidden');
+        btnRestart.classList.remove('hud-hidden');
+        btnRestart.textContent = 'PLAY AGAIN';
+      }
+
+      const medals = data.medalsEarned ?? 0;
+      endMedals.textContent = `+${medals} MEDALS EARNED`;
+
+      const unlockedIds = data.unlockedAchievements ?? [];
+      if (unlockedIds.length > 0) {
+        const names = unlockedIds.map((id) => ACHIEVEMENTS[id]?.name ?? id).join(', ');
+        endAchievements.textContent = `Milestones Unlocked: ${names}`;
+        endAchievements.classList.remove('hud-hidden');
+      } else {
+        endAchievements.classList.add('hud-hidden');
+      }
+
+      statWaves.textContent = data.endlessMode ? `${data.wave} (∞)` : `${data.wave}/${maxW}`;
+      statKills.textContent = String(data.kills);
+      statEra.textContent = data.eraLabel ?? 'Bronze Age';
+      statBestWave.textContent = String(data.bestWave ?? data.wave);
+    }
+  );
+
+  // Wire up controls
+  btnStart.addEventListener('click', () => {
+    if (btnStart.disabled) return;
+    battleScene.startNewGame();
+  });
+
+  btnContinue.addEventListener('click', () => {
+    if (btnContinue.disabled) return;
+    battleScene.continueSavedBattle();
+  });
+
+  btnCampaign.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    renderCampaignModal();
+    campaignOverlay.classList.remove('hud-hidden');
+  });
+
+  btnCampaignClose.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.7);
+    campaignOverlay.classList.add('hud-hidden');
+  });
+
+  btnLegends.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    renderLegendsModal();
+    legendsOverlay.classList.remove('hud-hidden');
+  });
+
+  btnLegendsClose.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.7);
+    legendsOverlay.classList.add('hud-hidden');
+  });
+
+  tabUpgrades.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    legendsActiveTab = 'upgrades';
+    renderLegendsModal();
+  });
+
+  tabAchievements.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    legendsActiveTab = 'achievements';
+    renderLegendsModal();
+  });
+
+  btnNextStage.addEventListener('click', () => {
+    if (pendingNextCampaignStage !== null) {
+      battleScene.startCampaignStage(pendingNextCampaignStage);
+    }
+  });
+
+  btnEndless.addEventListener('click', () => {
+    battleScene.continueEndlessMode();
+  });
+
+  btnRestart.addEventListener('click', () => {
+    battleScene.restartGame();
+  });
+
+  btnMainMenu.addEventListener('click', () => {
+    battleScene.returnToTitle();
+  });
+
+  btnRepair.addEventListener('click', () => {
+    battleScene.repairSelected();
+  });
+
+  btnTrap.addEventListener('click', () => {
+    battleScene.toggleTrapPlacement();
+  });
+
+  btnRally.addEventListener('click', () => {
+    battleScene.activateRallyCry();
+  });
+
+  btnRuinOk.addEventListener('click', () => {
+    battleScene.dismissRuinPopup();
+  });
+
+  btnAdvanceEra.addEventListener('click', () => {
+    battleScene.requestAdvanceEra();
+  });
+
+  btnDoctrineCancel.addEventListener('click', () => {
+    battleScene.cancelDoctrineChoice();
+  });
+
+  btnUndo.addEventListener('click', () => {
+    battleScene.undoLastMove();
+  });
+
+  btnNextUnit.addEventListener('click', () => {
+    battleScene.selectNextIdleUnit();
+  });
+
+  btnSpeed.addEventListener('click', () => {
+    battleScene.toggleEnemySpeed();
+  });
+
+  btnEndTurn.addEventListener('click', () => {
+    battleScene.endPlayerTurn();
+  });
+
+  ctxClose.addEventListener('click', () => {
+    battleScene.closeMenu();
+  });
+
+  btnMusic.addEventListener('click', () => {
+    gameAudio.toggleMusic();
+    updateAudioButtons();
+  });
+
+  btnSfx.addEventListener('click', () => {
+    gameAudio.toggleSfx();
+    updateAudioButtons();
+  });
+
+  // Expose typed window.game handle for deterministic testing & debugging
+  window.game = {
+    get state() {
+      return battleScene.getDebugState();
+    },
+    sim(seconds: number) {
+      const steps = Math.max(1, Math.round(seconds * 60));
+      const dt = 1000 / 60;
+      for (let i = 0; i < steps; i++) {
+        game.loop.step(performance.now() + i * dt);
+      }
+    },
+    pause() {
+      game.scene.pause('BattleScene');
+    },
+    resume() {
+      game.scene.resume('BattleScene');
+    },
+    startGame(setup?: Partial<BattleSetupConfig>) {
+      battleScene.startNewGame(setup);
+    },
+    startCampaignStage(stage: number) {
+      return battleScene.startCampaignStage(stage);
+    },
+    setSetup(setup: Partial<BattleSetupConfig>) {
+      battleScene.setBattleSetup(setup);
+    },
+    continueGame() {
+      return battleScene.continueSavedBattle();
+    },
+    continueEndless() {
+      return battleScene.continueEndlessMode();
+    },
+    returnToTitle() {
+      battleScene.returnToTitle();
+    },
+    restartGame() {
+      battleScene.restartGame();
+    },
+    endTurn() {
+      battleScene.endPlayerTurn();
+    },
+    undoMove() {
+      return battleScene.undoLastMove();
+    },
+    nextIdleUnit() {
+      return battleScene.selectNextIdleUnit();
+    },
+    toggleEnemySpeed() {
+      return battleScene.toggleEnemySpeed();
+    },
+    toggleMusic() {
+      const on = gameAudio.toggleMusic();
+      updateAudioButtons();
+      return on;
+    },
+    toggleSfx() {
+      const on = gameAudio.toggleSfx();
+      updateAudioButtons();
+      return on;
+    },
+    buyMetaUpgrade(id: MetaUpgradeId) {
+      const res = purchaseMetaUpgrade(id);
+      if (res.ok) {
+        battleScene.refreshHud();
+      }
+      return res.ok;
+    },
+    getProgression() {
+      return loadProgressionSync();
+    },
+    hasSavedGame() {
+      return battleScene.hasSavedBattle();
+    },
+    clearSave() {
+      battleScene.clearSavedBattle();
+    },
+    advanceEra(doctrine?: EraDoctrine) {
+      battleScene.advanceEra(doctrine);
+    },
+    buildTower(kind: TowerKind, col: number, row: number) {
+      return battleScene.buildTower(kind, col, row);
+    },
+    buildWonder(col: number, row: number) {
+      return battleScene.buildWonder(col, row);
+    },
+    buildBarricade(col: number, row: number) {
+      return battleScene.buildBarricade(col, row);
+    },
+    recruitUnit(kind: PlayerUnitKind) {
+      return battleScene.recruitUnit(kind);
+    },
+    repairSelected() {
+      return battleScene.repairSelected();
+    },
+    activateRallyCry() {
+      return battleScene.activateRallyCry();
+    },
+    toggleTrapPlacement() {
+      return battleScene.toggleTrapPlacement();
+    },
+    placeSpikeTrap(col: number, row: number) {
+      return battleScene.placeSpikeTrap(col, row);
+    },
+    claimBonusCard(cardId: BonusCardId) {
+      return battleScene.claimBonusCard(cardId);
+    },
+    dismissRuinPopup() {
+      battleScene.dismissRuinPopup();
+    },
+  };
+}
+
+void boot();

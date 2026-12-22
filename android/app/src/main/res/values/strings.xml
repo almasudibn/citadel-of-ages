@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Citadel of Ages</string>
+    <string name="title_activity_main">Citadel of Ages</string>
+    <string name="package_name">com.citadelofages.game</string>
+    <string name="custom_url_scheme">com.citadelofages.game</string>
+</resources>

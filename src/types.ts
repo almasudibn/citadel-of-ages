@@ -1,0 +1,480 @@
+export type TerrainType = 'grass' | 'forest' | 'hills' | 'road' | 'water' | 'bridge';
+
+export type Faction = 'player' | 'enemy';
+
+export type PlayerFactionId = 'rome' | 'greece' | 'persia';
+export type MapId =
+  | 'river_crossing'
+  | 'mountain_pass'
+  | 'twin_roads'
+  | 'desert_oasis'
+  | 'imperial_siege';
+export type BiomeId = 'grassland' | 'highland' | 'forest' | 'desert' | 'volcanic';
+export type DifficultyId = 'casual' | 'standard' | 'commander';
+
+export interface BattleSetupConfig {
+  faction: PlayerFactionId;
+  mapId: MapId;
+  difficulty: DifficultyId;
+  campaignStage?: number | null;
+}
+
+export type MetaUpgradeId =
+  | 'treasury'
+  | 'lumber_guild'
+  | 'reinforced_citadel'
+  | 'heroic_bloodline';
+
+export type AchievementId =
+  | 'untouched_citadel'
+  | 'iron_emperor'
+  | 'master_trapper'
+  | 'village_conqueror'
+  | 'endless_legend';
+
+export interface CampaignStageConfig {
+  stage: number;
+  name: string;
+  mapId: MapId;
+  waves: number;
+  biomeLabel: string;
+  accentHex: string;
+  briefing: string;
+}
+
+export interface MetaUpgradeConfig {
+  id: MetaUpgradeId;
+  name: string;
+  shortEffect: string;
+  description: string;
+  maxRank: number;
+  costs: [number, number, number];
+  iconPath: string;
+}
+
+export interface AchievementConfig {
+  id: AchievementId;
+  name: string;
+  description: string;
+  medalReward: number;
+  iconPath: string;
+}
+
+export interface ProgressionState {
+  version: number;
+  medals: number;
+  unlockedStage: number;
+  stageStars: Record<number, number>;
+  upgrades: Record<MetaUpgradeId, number>;
+  achievements: Partial<Record<AchievementId, boolean>>;
+}
+
+export interface CommanderCalloutPayload {
+  text: string;
+  tone?: 'normal' | 'era' | 'boss' | 'capture';
+}
+
+export type EraId = 'bronze' | 'classical' | 'iron';
+
+export type ClassicalDoctrine = 'roman_engineering' | 'greek_phalanx';
+export type IronDoctrine = 'imperial_siege' | 'elite_legion';
+export type EraDoctrine = ClassicalDoctrine | IronDoctrine;
+
+export type PlayerUnitKind =
+  | 'hoplite'
+  | 'archer'
+  | 'priestess'
+  | 'sapper'
+  | 'cavalry'
+  | 'war_elephant'
+  | 'commander';
+export type EnemyUnitKind =
+  | 'raider'
+  | 'enemy_archer'
+  | 'armoured_swordsman'
+  | 'raider_cavalry'
+  | 'enemy_shaman'
+  | 'battering_ram'
+  | 'raider_warlord'
+  | 'siege_warlord';
+export type UnitKind = PlayerUnitKind | EnemyUnitKind;
+
+export type BonusCardId =
+  | 'fire_arrows'
+  | 'war_tax'
+  | 'twin_bolts'
+  | 'auto_masonry'
+  | 'heavy_spikes'
+  | 'forced_march';
+
+export type TowerKind = 'watchtower' | 'ballista' | 'catapult';
+
+export type ResourceTileKind = 'wood' | 'gold';
+
+export type ScreenState = 'title' | 'playing' | 'victory' | 'gameover';
+export type TurnPhase = 'player' | 'enemy' | 'transition';
+
+export interface TileCoord {
+  col: number;
+  row: number;
+}
+
+export interface ResourceTileData {
+  col: number;
+  row: number;
+  kind: ResourceTileKind;
+  amount: number;
+  label: string;
+}
+
+export interface UnitData {
+  id: string;
+  kind: UnitKind;
+  faction: Faction;
+  name: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  moveRange: number;
+  attackRange: number;
+  armour: number; // 0..1 fractional damage reduction
+  citadelDamageMult: number; // multiplier against Citadel, towers, and barricades
+  hasMoved: boolean;
+  hasAttacked: boolean;
+  atkBuff: number;
+  atkBuffTurns: number;
+  goldReward: number;
+  isCommander?: boolean;
+  isBoss?: boolean;
+  level?: number;
+  xp?: number;
+  kills?: number;
+  veterancy?: 0 | 1 | 2;
+  burnTurns?: number;
+  burnDmg?: number;
+  rallyBuffTurns?: number;
+}
+
+export interface SpikeTrapData {
+  id: string;
+  col: number;
+  row: number;
+  damage: number;
+}
+
+export type CaptureOwner = 'neutral' | 'player' | 'enemy';
+
+export interface CapturePointData {
+  id: string;
+  col: number;
+  row: number;
+  name: string;
+  owner: CaptureOwner;
+}
+
+export interface AncientRuinData {
+  id: string;
+  col: number;
+  row: number;
+  explored: boolean;
+}
+
+export interface RuinDiscoveryInfo {
+  title: string;
+  tag: string;
+  description: string;
+  kind: 'reinforcement' | 'cache' | 'ambush';
+  iconPath: string;
+}
+
+export interface TowerData {
+  id: string;
+  kind: TowerKind;
+  name: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+  atk: number;
+  range: number;
+  splash: boolean;
+  upgraded: boolean;
+}
+
+export interface BarricadeData {
+  id: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+}
+
+export type BarrelLootType = 'gold' | 'atk_buff' | 'heal';
+
+export interface BarrelData {
+  id: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+  lootType: BarrelLootType;
+  lootAmount: number;
+}
+
+export type WeatherType = 'clear' | 'rain';
+
+export interface WonderData {
+  id: string;
+  name: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+}
+
+export interface RelicData {
+  id: string;
+  col: number;
+  row: number;
+}
+
+export type ActiveMenuState =
+  | { type: 'build'; col: number; row: number; terrainLabel: string; hasHillBonus: boolean }
+  | { type: 'barricade'; col: number; row: number }
+  | { type: 'recruit' }
+  | null;
+
+export interface NextEraInfo {
+  id: EraId;
+  label: string;
+  shortLabel: string;
+  goldCost: number;
+  woodCost: number;
+}
+
+export interface WavePreviewInfo {
+  waveNum: number;
+  label: string;
+  iconPath: string;
+  isBoss: boolean;
+  isCurrentFinal?: boolean;
+}
+
+export interface UndoMoveRecord {
+  unitId: string;
+  fromCol: number;
+  fromRow: number;
+  toCol: number;
+  toRow: number;
+}
+
+export interface BattleSaveData {
+  version: number;
+  savedAt: number;
+  turn: number;
+  wave: number;
+  maxWaves?: number;
+  campaignStage?: number | null;
+  citadelHp: number;
+  citadelMaxHp?: number;
+  gold: number;
+  wood: number;
+  era: EraId;
+  playerFaction: PlayerFactionId;
+  mapId: MapId;
+  difficulty: DifficultyId;
+  endlessMode: boolean;
+  classicalDoctrine: ClassicalDoctrine | null;
+  ironDoctrine: IronDoctrine | null;
+  kills: number;
+  nextEntityId: number;
+  enemySpeedMultiplier: 1 | 2;
+  units: UnitData[];
+  towers: TowerData[];
+  barricades: BarricadeData[];
+  barrels: BarrelData[];
+  wonder?: WonderData | null;
+  wonderBuilt?: boolean;
+  relics?: RelicData[];
+  weather?: WeatherType;
+  spikeTraps?: SpikeTrapData[];
+  capturePoints?: CapturePointData[];
+  ancientRuins?: AncientRuinData[];
+  activeBonusCards?: BonusCardId[];
+  lastBonusCardWave?: number;
+  nextWaveEnemyHpMult?: number;
+  forcedMarchTurns?: number;
+  rallyCryCooldown?: number;
+  trapsTriggered?: number;
+  villagesCaptured?: number;
+}
+
+export interface HudSnapshot {
+  screen: ScreenState;
+  phase: TurnPhase;
+  turn: number;
+  wave: number;
+  maxWaves: number;
+  campaignStage: number | null;
+  campaignStageName: string;
+  endlessMode: boolean;
+  bestWave: number;
+  medals: number;
+  totalCampaignStars: number;
+  unlockedAchievementsCount: number;
+  playerFaction: PlayerFactionId;
+  mapId: MapId;
+  difficulty: DifficultyId;
+  nextWaveIn: number;
+  nextWavePreview: WavePreviewInfo | null;
+  citadelHp: number;
+  citadelMaxHp: number;
+  gold: number;
+  wood: number;
+  era: EraId;
+  eraLabel: string;
+  nextEra: NextEraInfo | null;
+  canAdvanceEra: boolean;
+  classicalDoctrine: ClassicalDoctrine | null;
+  ironDoctrine: IronDoctrine | null;
+  pendingDoctrineEra: 'classical' | 'iron' | null;
+  pendingBonusCards: BonusCardId[] | null;
+  pendingBonusWave: number;
+  activeBonusCards: BonusCardId[];
+  forcedMarchTurns: number;
+  pendingRuinDiscovery: RuinDiscoveryInfo | null;
+  towerWoodMult: number;
+  towerGoldMult: number;
+  barricadeWoodCost: number;
+  barricadeMaxHp: number;
+  hasWonder: boolean;
+  wonderBuilt: boolean;
+  wonderName: string;
+  wonderGoldCost: number;
+  wonderWoodCost: number;
+  weather: WeatherType;
+  nextWeatherIn: number;
+  showRepairBtn: boolean;
+  canAffordRepair: boolean;
+  repairTargetLabel: string;
+  showTrapBtn: boolean;
+  canAffordTrap: boolean;
+  trapWoodCost: number;
+  trapPlacementMode: boolean;
+  showRallyBtn: boolean;
+  rallyCryCooldown: number;
+  canUseRally: boolean;
+  ownedCapturePoints: number;
+  totalCapturePoints: number;
+  canUndo: boolean;
+  idleUnitCount: number;
+  enemySpeed: 1 | 2;
+  hasSavedBattle: boolean;
+  savedBattleSummary: string;
+  kills: number;
+  activeMenu: ActiveMenuState;
+  hasRecruitSpace: boolean;
+  infoTitle: string;
+  infoSub: string;
+  isMuted: boolean;
+  musicEnabled: boolean;
+  sfxEnabled: boolean;
+}
+
+export interface GameHandle {
+  state: {
+    screen: string;
+    score: number;
+    lives: number;
+    turn: number;
+    wave: number;
+    maxWaves: number;
+    campaignStage: number | null;
+    endlessMode: boolean;
+    bestWave: number;
+    medals: number;
+    musicEnabled: boolean;
+    sfxEnabled: boolean;
+    faction: PlayerFactionId;
+    mapId: MapId;
+    difficulty: DifficultyId;
+    gold: number;
+    wood: number;
+    era: EraId;
+    phase: string;
+    playerUnits: number;
+    enemyUnits: number;
+    towers: number;
+    barricades: number;
+    barrels: number;
+    spikeTraps: number;
+    ownedCapturePoints: number;
+    unexploredRuins: number;
+    activeBonusCards: BonusCardId[];
+    pendingBonusCards: BonusCardId[] | null;
+    forcedMarchTurns: number;
+    rallyCryCooldown: number;
+    hasWonder: boolean;
+    wonderBuilt: boolean;
+    wonderHp: number;
+    relics: number;
+    weather: WeatherType;
+    commanderLevel: number;
+    commanderXp: number;
+    classicalDoctrine: ClassicalDoctrine | null;
+    ironDoctrine: IronDoctrine | null;
+    canUndo: boolean;
+    idleUnitCount: number;
+    enemySpeed: 1 | 2;
+    hasSavedBattle: boolean;
+    selectedUnitId: string | null;
+    player: { x: number; y: number } | null;
+    layout: {
+      tileSize: number;
+      gridOriginX: number;
+      gridOriginY: number;
+      boardPx: number;
+      viewportW: number;
+      viewportH: number;
+    };
+  };
+  sim(seconds: number): void;
+  pause(): void;
+  resume(): void;
+  startGame(setup?: Partial<BattleSetupConfig>): void;
+  startCampaignStage(stage: number): boolean;
+  setSetup(setup: Partial<BattleSetupConfig>): void;
+  continueGame(): boolean;
+  continueEndless(): boolean;
+  returnToTitle(): void;
+  restartGame(): void;
+  endTurn(): void;
+  undoMove(): boolean;
+  nextIdleUnit(): boolean;
+  toggleEnemySpeed(): 1 | 2;
+  toggleMusic(): boolean;
+  toggleSfx(): boolean;
+  buyMetaUpgrade(id: MetaUpgradeId): boolean;
+  getProgression(): ProgressionState;
+  hasSavedGame(): boolean;
+  clearSave(): void;
+  advanceEra(doctrine?: EraDoctrine): void;
+  buildTower(kind: TowerKind, col: number, row: number): boolean;
+  buildWonder(col: number, row: number): boolean;
+  buildBarricade(col: number, row: number): boolean;
+  recruitUnit(kind: PlayerUnitKind): boolean;
+  repairSelected(): boolean;
+  activateRallyCry(): boolean;
+  toggleTrapPlacement(): boolean;
+  placeSpikeTrap(col: number, row: number): boolean;
+  claimBonusCard(cardId: BonusCardId): boolean;
+  dismissRuinPopup(): void;
+}
+
+declare global {
+  interface Window {
+    game?: GameHandle;
+  }
+}

@@ -1,0 +1,820 @@
+import {
+  CITADEL_POS,
+  COMMANDER_AURA_BONUS,
+  GRID_SIZE,
+  RAIN_MELEE_ATK_BONUS,
+  RALLY_CRY_ATK_BONUS,
+  TERRAIN_INFO,
+  getResourceTileAt,
+  getTerrainAt,
+  isTilePassable,
+} from './mapData';
+import {
+  AncientRuinData,
+  BarricadeData,
+  BarrelData,
+  CapturePointData,
+  ClassicalDoctrine,
+  PlayerFactionId,
+  RelicData,
+  SpikeTrapData,
+  TileCoord,
+  TowerData,
+  UnitData,
+  WeatherType,
+  WonderData,
+} from './types';
+
+const CELL_COUNT = GRID_SIZE * GRID_SIZE;
+
+function cellIndex(col: number, row: number): number {
+  return row * GRID_SIZE + col;
+}
+
+export function coordKey(col: number, row: number): string {
+  return `${col},${row}`;
+}
+
+export function manhattan(a: TileCoord, b: TileCoord): number {
+  return Math.abs(a.col - b.col) + Math.abs(a.row - b.row);
+}
+
+export function chebyshev(a: TileCoord, b: TileCoord): number {
+  return Math.max(Math.abs(a.col - b.col), Math.abs(a.row - b.row));
+}
+
+export function isInsideGrid(col: number, row: number): boolean {
+  return col >= 0 && col < GRID_SIZE && row >= 0 && row < GRID_SIZE;
+}
+
+export function isCitadelTile(col: number, row: number): boolean {
+  return col === CITADEL_POS.col && row === CITADEL_POS.row;
+}
+
+export function isInsideTerritory(col: number, row: number, radius: number): boolean {
+  return isInsideGrid(col, row) && manhattan({ col, row }, CITADEL_POS) <= radius;
+}
+
+export function isAdjacentToCommander(unit: UnitData, units: UnitData[]): boolean {
+  if (unit.faction !== 'player' || unit.isCommander || unit.hp <= 0) return false;
+  const commander = units.find((u) => u.isCommander && u.hp > 0);
+  if (!commander) return false;
+  return chebyshev({ col: unit.col, row: unit.row }, { col: commander.col, row: commander.row }) === 1;
+}
+
+export function hasAdjacentAlly(unit: UnitData, units: UnitData[]): boolean {
+  if (unit.faction !== 'player' || unit.hp <= 0) return false;
+  return units.some(
+    (other) =>
+      other.hp > 0 &&
+      other.faction === 'player' &&
+      other.id !== unit.id &&
+      chebyshev({ col: unit.col, row: unit.row }, { col: other.col, row: other.row }) === 1
+  );
+}
+
+export function isPlayerMeleeUnit(unit: UnitData): boolean {
+  return (
+    unit.faction === 'player' &&
+    (unit.kind === 'hoplite' ||
+      unit.kind === 'sapper' ||
+      unit.kind === 'cavalry' ||
+      unit.kind === 'war_elephant' ||
+      unit.kind === 'commander')
+  );
+}
+
+export function getEffectiveAttackRange(unit: UnitData, weather: WeatherType = 'clear'): number {
+  if (unit.attackRange <= 0) return 0;
+  const terrain = getTerrainAt(unit.col, unit.row);
+  let range = unit.attackRange + TERRAIN_INFO[terrain].rangeBonus;
+  if (weather === 'rain' && (unit.kind === 'archer' || unit.kind === 'enemy_archer' || unit.attackRange > 1)) {
+    range = Math.max(1, range - 1);
+  }
+  return range;
+}
+
+export function getTowerEffectiveRange(tower: TowerData, weather: WeatherType = 'clear'): number {
+  const terrain = getTerrainAt(tower.col, tower.row);
+  let range = tower.range + TERRAIN_INFO[terrain].rangeBonus;
+  if (weather === 'rain') {
+    range = Math.max(1, range - 1);
+  }
+  return range;
+}
+
+export function getEffectiveAttackPower(
+  unit: UnitData,
+  units?: UnitData[],
+  weather: WeatherType = 'clear'
+): number {
+  if (unit.atk <= 0) return 0;
+  let base = unit.atk + (unit.atkBuffTurns > 0 ? unit.atkBuff : 0);
+  if (units && isAdjacentToCommander(unit, units)) {
+    base = Math.round(base * (1 + COMMANDER_AURA_BONUS));
+  }
+  if ((unit.rallyBuffTurns ?? 0) > 0) {
+    base = Math.round(base * (1 + RALLY_CRY_ATK_BONUS));
+  }
+  if (weather === 'rain' && isPlayerMeleeUnit(unit)) {
+    base = Math.round(base * (1 + RAIN_MELEE_ATK_BONUS));
+  }
+  return base;
+}
+
+export interface DamageResult {
+  damage: number;
+  reducedByForest: boolean;
+  reducedByArmour: boolean;
+  reducedByAura: boolean;
+  reducedByPhalanx: boolean;
+  reducedByGreece: boolean;
+}
+
+export function computeDamageFromPower(
+  rawPower: number,
+  defenderCol: number,
+  defenderRow: number,
+  defenderArmour: number,
+  applyTerrainDefence: boolean,
+  extraDefenceMult = 1
+): DamageResult {
+  let mult = 1;
+  let reducedByForest = false;
+  let reducedByArmour = false;
+
+  if (applyTerrainDefence) {
+    const terrain = getTerrainAt(defenderCol, defenderRow);
+    const def = TERRAIN_INFO[terrain].defenceBonus;
+    if (def > 0) {
+      mult *= 1 - def;
+      reducedByForest = true;
+    }
+  }
+  if (defenderArmour > 0) {
+    mult *= 1 - defenderArmour;
+    reducedByArmour = true;
+  }
+  mult *= extraDefenceMult;
+
+  const damage = Math.max(1, Math.round(rawPower * mult));
+  return {
+    damage,
+    reducedByForest,
+    reducedByArmour,
+    reducedByAura: false,
+    reducedByPhalanx: false,
+    reducedByGreece: false,
+  };
+}
+
+export function computeDamage(
+  attacker: UnitData,
+  defender: UnitData,
+  applyTerrainDefence: boolean,
+  allUnits?: UnitData[],
+  classicalDoctrine?: ClassicalDoctrine | null,
+  playerFaction?: PlayerFactionId,
+  weather: WeatherType = 'clear'
+): DamageResult {
+  const raw = getEffectiveAttackPower(attacker, allUnits, weather);
+  let extraDefMult = 1;
+  let reducedByAura = false;
+  let reducedByPhalanx = false;
+  let reducedByGreece = false;
+
+  if (defender.faction === 'player' && allUnits) {
+    if (isAdjacentToCommander(defender, allUnits)) {
+      extraDefMult *= 1 - COMMANDER_AURA_BONUS;
+      reducedByAura = true;
+    }
+    if (defender.kind === 'hoplite' && hasAdjacentAlly(defender, allUnits)) {
+      if (playerFaction === 'greece') {
+        extraDefMult *= 0.75; // +25% Defence (Greece passive)
+        reducedByGreece = true;
+      }
+      if (classicalDoctrine === 'greek_phalanx') {
+        extraDefMult *= 0.7; // +30% Defence (Greek Phalanx doctrine)
+        reducedByPhalanx = true;
+      }
+    }
+  }
+
+  const res = computeDamageFromPower(
+    raw,
+    defender.col,
+    defender.row,
+    defender.armour,
+    applyTerrainDefence,
+    extraDefMult
+  );
+  res.reducedByAura = reducedByAura;
+  res.reducedByPhalanx = reducedByPhalanx;
+  res.reducedByGreece = reducedByGreece;
+  return res;
+}
+
+const DIRS: TileCoord[] = [
+  { col: 0, row: -1 },
+  { col: 1, row: 0 },
+  { col: 0, row: 1 },
+  { col: -1, row: 0 },
+];
+
+/**
+ * Checks whether an empty Grass or Hill tile inside the territory border can host a new tower or Wonder.
+ */
+export function canBuildTowerAt(
+  col: number,
+  row: number,
+  territoryRadius: number,
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[] = [],
+  wonder: WonderData | null = null,
+  relics: RelicData[] = [],
+  capturePoints: CapturePointData[] = [],
+  ancientRuins: AncientRuinData[] = []
+): boolean {
+  if (!isInsideTerritory(col, row, territoryRadius)) return false;
+  if (isCitadelTile(col, row)) return false;
+  const terrain = getTerrainAt(col, row);
+  if (terrain !== 'grass' && terrain !== 'hills') return false;
+  if (getResourceTileAt(col, row)) return false;
+
+  if (units.some((u) => u.hp > 0 && u.col === col && u.row === row)) return false;
+  if (barrels.some((b) => b.hp > 0 && b.col === col && b.row === row)) return false;
+  if (towers.some((t) => t.hp > 0 && t.col === col && t.row === row)) return false;
+  if (barricades.some((br) => br.hp > 0 && br.col === col && br.row === row)) return false;
+  if (wonder && wonder.hp > 0 && wonder.col === col && wonder.row === row) return false;
+  if (relics.some((r) => r.col === col && r.row === row)) return false;
+  if (capturePoints.some((cp) => cp.col === col && cp.row === row)) return false;
+  if (ancientRuins.some((ar) => !ar.explored && ar.col === col && ar.row === row)) return false;
+
+  return true;
+}
+
+/**
+ * Checks whether an empty Road tile inside the player's territory border can host a Wooden Barricade.
+ */
+export function canBuildBarricadeAt(
+  col: number,
+  row: number,
+  territoryRadius: number,
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[],
+  wonder: WonderData | null = null,
+  relics: RelicData[] = [],
+  spikeTraps: SpikeTrapData[] = [],
+  capturePoints: CapturePointData[] = [],
+  ancientRuins: AncientRuinData[] = []
+): boolean {
+  if (!isInsideTerritory(col, row, territoryRadius)) return false;
+  if (isCitadelTile(col, row)) return false;
+  const terrain = getTerrainAt(col, row);
+  if (terrain !== 'road') return false;
+
+  if (units.some((u) => u.hp > 0 && u.col === col && u.row === row)) return false;
+  if (barrels.some((b) => b.hp > 0 && b.col === col && b.row === row)) return false;
+  if (towers.some((t) => t.hp > 0 && t.col === col && t.row === row)) return false;
+  if (barricades.some((br) => br.hp > 0 && br.col === col && br.row === row)) return false;
+  if (wonder && wonder.hp > 0 && wonder.col === col && wonder.row === row) return false;
+  if (relics.some((r) => r.col === col && r.row === row)) return false;
+  if (spikeTraps.some((st) => st.col === col && st.row === row)) return false;
+  if (capturePoints.some((cp) => cp.col === col && cp.row === row)) return false;
+  if (ancientRuins.some((ar) => !ar.explored && ar.col === col && ar.row === row)) return false;
+
+  return true;
+}
+
+/**
+ * BFS reachable movement tiles for a player unit.
+ * Respects impassable water tiles (must cross bridges), can pass through friendly units & barricades,
+ * and cannot end on any occupied tile, barrel, tower, wonder, barricade, or Citadel.
+ */
+export function getReachableTiles(
+  unit: UnitData,
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[] = [],
+  wonder: WonderData | null = null,
+  bonusMoveRange = 0
+): TileCoord[] {
+  if (unit.hasMoved || unit.hasAttacked) return [];
+
+  const maxSteps = unit.moveRange + bonusMoveRange;
+
+  // 0 = empty, 1 = friendly unit / barricade (pass-through), 2 = enemy unit
+  const unitOcc = new Uint8Array(CELL_COUNT);
+  for (const u of units) {
+    if (u.hp > 0 && u.id !== unit.id) {
+      unitOcc[cellIndex(u.col, u.row)] = u.faction === unit.faction ? 1 : 2;
+    }
+  }
+  for (const br of barricades) {
+    if (br.hp > 0 && unitOcc[cellIndex(br.col, br.row)] === 0) {
+      unitOcc[cellIndex(br.col, br.row)] = 1;
+    }
+  }
+  const blocked = new Uint8Array(CELL_COUNT);
+  for (const b of barrels) {
+    if (b.hp > 0) blocked[cellIndex(b.col, b.row)] = 1;
+  }
+  for (const t of towers) {
+    if (t.hp > 0) blocked[cellIndex(t.col, t.row)] = 1;
+  }
+  if (wonder && wonder.hp > 0) {
+    blocked[cellIndex(wonder.col, wonder.row)] = 1;
+  }
+
+  const visited = new Int8Array(CELL_COUNT);
+  visited.fill(-1);
+
+  const startIdx = cellIndex(unit.col, unit.row);
+  visited[startIdx] = 0;
+
+  const qCol = new Int8Array(CELL_COUNT);
+  const qRow = new Int8Array(CELL_COUNT);
+  const qDist = new Int8Array(CELL_COUNT);
+  let head = 0;
+  let tail = 0;
+  qCol[tail] = unit.col;
+  qRow[tail] = unit.row;
+  qDist[tail] = 0;
+  tail++;
+
+  const reachable: TileCoord[] = [];
+
+  while (head < tail) {
+    const col = qCol[head];
+    const row = qRow[head];
+    const dist = qDist[head];
+    head++;
+
+    if (dist > 0) {
+      const idx = cellIndex(col, row);
+      if (unitOcc[idx] === 0 && blocked[idx] === 0 && !isCitadelTile(col, row)) {
+        reachable.push({ col, row });
+      }
+    }
+    if (dist >= maxSteps) continue;
+
+    for (const d of DIRS) {
+      const nc = col + d.col;
+      const nr = row + d.row;
+      if (!isInsideGrid(nc, nr)) continue;
+      if (isCitadelTile(nc, nr)) continue;
+      if (!isTilePassable(nc, nr)) continue;
+
+      const nIdx = cellIndex(nc, nr);
+      if (blocked[nIdx] !== 0) continue;
+      if (unitOcc[nIdx] === 2) continue;
+
+      const nd = dist + 1;
+      if (visited[nIdx] === -1 || nd < visited[nIdx]) {
+        visited[nIdx] = nd;
+        qCol[tail] = nc;
+        qRow[tail] = nr;
+        qDist[tail] = nd;
+        tail++;
+      }
+    }
+  }
+
+  return reachable;
+}
+
+export interface AttackTarget {
+  type: 'unit' | 'barrel';
+  id: string;
+  col: number;
+  row: number;
+}
+
+export function getAttackTargets(
+  unit: UnitData,
+  units: UnitData[],
+  barrels: BarrelData[],
+  weather: WeatherType = 'clear'
+): AttackTarget[] {
+  if (unit.hasAttacked || unit.kind === 'priestess' || unit.attackRange <= 0) return [];
+  const range = getEffectiveAttackRange(unit, weather);
+  const targets: AttackTarget[] = [];
+
+  for (const other of units) {
+    if (other.hp <= 0 || other.faction === unit.faction) continue;
+    if (manhattan({ col: unit.col, row: unit.row }, { col: other.col, row: other.row }) <= range) {
+      targets.push({ type: 'unit', id: other.id, col: other.col, row: other.row });
+    }
+  }
+
+  if (unit.faction === 'player') {
+    for (const b of barrels) {
+      if (b.hp <= 0) continue;
+      if (manhattan({ col: unit.col, row: unit.row }, { col: b.col, row: b.row }) <= range) {
+        targets.push({ type: 'barrel', id: b.id, col: b.col, row: b.row });
+      }
+    }
+  }
+
+  return targets;
+}
+
+/**
+ * Valid adjacent allied units that a Priestess can heal or cleanse.
+ */
+export function getHealTargets(unit: UnitData, units: UnitData[]): UnitData[] {
+  if (unit.kind !== 'priestess' || unit.faction !== 'player' || unit.hp <= 0 || unit.hasAttacked) {
+    return [];
+  }
+  return units.filter(
+    (other) =>
+      other.hp > 0 &&
+      other.faction === 'player' &&
+      other.id !== unit.id &&
+      manhattan({ col: unit.col, row: unit.row }, { col: other.col, row: other.row }) === 1 &&
+      (other.hp < other.maxHp || (other.burnTurns ?? 0) > 0)
+  );
+}
+
+/**
+ * Valid adjacent road tiles where a Sapper can place a hidden Spike Trap.
+ */
+export function getValidSpikeTrapTiles(
+  unit: UnitData,
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[],
+  wonder: WonderData | null,
+  spikeTraps: SpikeTrapData[]
+): TileCoord[] {
+  if (unit.kind !== 'sapper' || unit.faction !== 'player' || unit.hp <= 0 || unit.hasAttacked) {
+    return [];
+  }
+  const results: TileCoord[] = [];
+  for (const d of DIRS) {
+    const nc = unit.col + d.col;
+    const nr = unit.row + d.row;
+    if (!isInsideGrid(nc, nr) || isCitadelTile(nc, nr)) continue;
+    if (getTerrainAt(nc, nr) !== 'road') continue;
+    if (units.some((u) => u.hp > 0 && u.col === nc && u.row === nr)) continue;
+    if (barrels.some((b) => b.hp > 0 && b.col === nc && b.row === nr)) continue;
+    if (towers.some((t) => t.hp > 0 && t.col === nc && t.row === nr)) continue;
+    if (barricades.some((br) => br.hp > 0 && br.col === nc && br.row === nr)) continue;
+    if (wonder && wonder.hp > 0 && wonder.col === nc && wonder.row === nr) continue;
+    if (spikeTraps.some((st) => st.col === nc && st.row === nr)) continue;
+    results.push({ col: nc, row: nr });
+  }
+  return results;
+}
+
+/**
+ * Finds the closest living enemy within a tower's effective range.
+ */
+export function findClosestEnemyForTower(
+  tower: TowerData,
+  units: UnitData[],
+  weather: WeatherType = 'clear'
+): UnitData | null {
+  const range = getTowerEffectiveRange(tower, weather);
+  let best: UnitData | null = null;
+  let bestDist = Infinity;
+  let bestCitadelDist = Infinity;
+
+  for (const u of units) {
+    if (u.hp <= 0 || u.faction !== 'enemy') continue;
+    const dist = manhattan({ col: tower.col, row: tower.row }, { col: u.col, row: u.row });
+    if (dist > range) continue;
+    const cDist = manhattan({ col: u.col, row: u.row }, CITADEL_POS);
+    if (dist < bestDist || (dist === bestDist && cDist < bestCitadelDist)) {
+      best = u;
+      bestDist = dist;
+      bestCitadelDist = cDist;
+    }
+  }
+  return best;
+}
+
+/**
+ * Valid adjacent recruit tiles around the Citadel (ordered by front/cardinal first, then diagonal).
+ */
+export function getAdjacentRecruitTiles(
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[] = [],
+  wonder: WonderData | null = null
+): TileCoord[] {
+  const occupied = new Uint8Array(CELL_COUNT);
+  occupied[cellIndex(CITADEL_POS.col, CITADEL_POS.row)] = 1;
+  for (const u of units) {
+    if (u.hp > 0) occupied[cellIndex(u.col, u.row)] = 1;
+  }
+  for (const b of barrels) {
+    if (b.hp > 0) occupied[cellIndex(b.col, b.row)] = 1;
+  }
+  for (const t of towers) {
+    if (t.hp > 0) occupied[cellIndex(t.col, t.row)] = 1;
+  }
+  for (const br of barricades) {
+    if (br.hp > 0) occupied[cellIndex(br.col, br.row)] = 1;
+  }
+  if (wonder && wonder.hp > 0) {
+    occupied[cellIndex(wonder.col, wonder.row)] = 1;
+  }
+
+  const candidates: TileCoord[] = [
+    { col: CITADEL_POS.col, row: CITADEL_POS.row - 1 },
+    { col: CITADEL_POS.col - 1, row: CITADEL_POS.row },
+    { col: CITADEL_POS.col + 1, row: CITADEL_POS.row },
+    { col: CITADEL_POS.col - 1, row: CITADEL_POS.row - 1 },
+    { col: CITADEL_POS.col + 1, row: CITADEL_POS.row - 1 },
+  ];
+
+  return candidates.filter(
+    (c) => isInsideGrid(c.col, c.row) && isTilePassable(c.col, c.row) && occupied[cellIndex(c.col, c.row)] === 0
+  );
+}
+
+/**
+ * Finds all empty, reachable tiles outside the player's starting territory (Bronze Age radius)
+ * suitable for spawning a Random Map Relic Chest.
+ */
+export function getReachableRelicSpawnTiles(
+  startingTerritoryRadius: number,
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[],
+  wonder: WonderData | null,
+  relics: RelicData[]
+): TileCoord[] {
+  // BFS from Citadel across all passable non-water tiles to guarantee reachability
+  const reachable = new Uint8Array(CELL_COUNT);
+  const qIdx = new Int16Array(CELL_COUNT);
+  let head = 0;
+  let tail = 0;
+  const startIdx = cellIndex(CITADEL_POS.col, CITADEL_POS.row);
+  reachable[startIdx] = 1;
+  qIdx[tail++] = startIdx;
+
+  while (head < tail) {
+    const cur = qIdx[head++];
+    const r = Math.floor(cur / GRID_SIZE);
+    const c = cur - r * GRID_SIZE;
+    for (const d of DIRS) {
+      const nc = c + d.col;
+      const nr = r + d.row;
+      if (!isInsideGrid(nc, nr) || !isTilePassable(nc, nr)) continue;
+      const nIdx = cellIndex(nc, nr);
+      if (reachable[nIdx] === 0) {
+        reachable[nIdx] = 1;
+        qIdx[tail++] = nIdx;
+      }
+    }
+  }
+
+  const occupied = new Uint8Array(CELL_COUNT);
+  occupied[startIdx] = 1;
+  for (const u of units) {
+    if (u.hp > 0) occupied[cellIndex(u.col, u.row)] = 1;
+  }
+  for (const b of barrels) {
+    if (b.hp > 0) occupied[cellIndex(b.col, b.row)] = 1;
+  }
+  for (const t of towers) {
+    if (t.hp > 0) occupied[cellIndex(t.col, t.row)] = 1;
+  }
+  for (const br of barricades) {
+    if (br.hp > 0) occupied[cellIndex(br.col, br.row)] = 1;
+  }
+  if (wonder && wonder.hp > 0) {
+    occupied[cellIndex(wonder.col, wonder.row)] = 1;
+  }
+  for (const r of relics) {
+    occupied[cellIndex(r.col, r.row)] = 1;
+  }
+
+  const candidates: TileCoord[] = [];
+  for (let row = 0; row < GRID_SIZE; row++) {
+    for (let col = 0; col < GRID_SIZE; col++) {
+      const idx = cellIndex(col, row);
+      if (reachable[idx] === 0 || occupied[idx] !== 0) continue;
+      if (isInsideTerritory(col, row, startingTerritoryRadius)) continue;
+      if (getResourceTileAt(col, row)) continue;
+      candidates.push({ col, row });
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Computes the best destination tile (up to unit.moveRange steps) for an enemy
+ * marching toward the Citadel across stone bridges while avoiding impassable water.
+ * Enemies stop in front of Wooden Barricades on the road and must destroy them before passing.
+ */
+export function chooseEnemyMove(
+  enemy: UnitData,
+  units: UnitData[],
+  barrels: BarrelData[],
+  towers: TowerData[],
+  barricades: BarricadeData[] = [],
+  wonder: WonderData | null = null
+): TileCoord[] {
+  if (manhattan({ col: enemy.col, row: enemy.row }, CITADEL_POS) <= enemy.attackRange) {
+    return [];
+  }
+
+  // If already adjacent to a Wooden Barricade along the road, stop to destroy it!
+  if (
+    barricades.some(
+      (br) =>
+        br.hp > 0 &&
+        manhattan({ col: enemy.col, row: enemy.row }, { col: br.col, row: br.row }) <= enemy.attackRange
+    )
+  ) {
+    return [];
+  }
+
+  const occupiedByAny = new Uint8Array(CELL_COUNT);
+  const playerMask = new Uint8Array(CELL_COUNT);
+  for (const u of units) {
+    if (u.hp > 0 && u.id !== enemy.id) {
+      const idx = cellIndex(u.col, u.row);
+      occupiedByAny[idx] = 1;
+      if (u.faction === 'player') {
+        playerMask[idx] = 1;
+      }
+    }
+  }
+  const barrelMask = new Uint8Array(CELL_COUNT);
+  for (const b of barrels) {
+    if (b.hp > 0) barrelMask[cellIndex(b.col, b.row)] = 1;
+  }
+  const towerMask = new Uint8Array(CELL_COUNT);
+  for (const t of towers) {
+    if (t.hp > 0) towerMask[cellIndex(t.col, t.row)] = 1;
+  }
+  if (wonder && wonder.hp > 0) {
+    towerMask[cellIndex(wonder.col, wonder.row)] = 1;
+  }
+  const barricadeMask = new Uint8Array(CELL_COUNT);
+  for (const br of barricades) {
+    if (br.hp > 0) barricadeMask[cellIndex(br.col, br.row)] = 1;
+  }
+
+  // Dijkstra from Citadel backwards over passable tiles (water is strictly impassable)
+  const distToCitadel = new Float32Array(CELL_COUNT);
+  distToCitadel.fill(Infinity);
+  const settled = new Uint8Array(CELL_COUNT);
+
+  const citadelIdx = cellIndex(CITADEL_POS.col, CITADEL_POS.row);
+  distToCitadel[citadelIdx] = 0;
+
+  for (let iter = 0; iter < CELL_COUNT; iter++) {
+    let curIdx = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < CELL_COUNT; i++) {
+      if (settled[i] === 0 && distToCitadel[i] < bestD) {
+        bestD = distToCitadel[i];
+        curIdx = i;
+      }
+    }
+    if (curIdx === -1) break;
+    settled[curIdx] = 1;
+
+    const curRow = Math.floor(curIdx / GRID_SIZE);
+    const curCol = curIdx - curRow * GRID_SIZE;
+
+    for (const d of DIRS) {
+      const nc = curCol + d.col;
+      const nr = curRow + d.row;
+      if (!isInsideGrid(nc, nr)) continue;
+      if (!isTilePassable(nc, nr)) continue;
+      const nIdx = cellIndex(nc, nr);
+      if (settled[nIdx] !== 0 || barrelMask[nIdx] !== 0) continue;
+
+      const terrain = getTerrainAt(nc, nr);
+      let stepCost = TERRAIN_INFO[terrain].enemyPathCost;
+      // Raider Cavalry prefers flanking around player units to rush straight for the Citadel
+      if (playerMask[nIdx] !== 0) stepCost += enemy.kind === 'raider_cavalry' ? 4.0 : 2.2;
+      if (towerMask[nIdx] !== 0) stepCost += 3.5;
+      // Modest cost on barricades so road-marching enemies approach and smash them rather than detouring
+      if (barricadeMask[nIdx] !== 0) stepCost += 0.65;
+
+      const nextCost = bestD + stepCost;
+      if (nextCost < distToCitadel[nIdx]) {
+        distToCitadel[nIdx] = nextCost;
+      }
+    }
+  }
+
+  // Frontline enemies (used by Enemy Shaman to stay 1-2 tiles behind frontline raiders)
+  const frontlineAllies =
+    enemy.kind === 'enemy_shaman'
+      ? units.filter((u) => u.hp > 0 && u.faction === 'enemy' && u.id !== enemy.id && u.kind !== 'enemy_shaman')
+      : [];
+
+  // BFS all reachable empty passable tiles for this enemy within moveRange
+  const parent = new Int16Array(CELL_COUNT);
+  parent.fill(-1);
+  const stepDist = new Int8Array(CELL_COUNT);
+  stepDist.fill(-1);
+
+  const startIdx = cellIndex(enemy.col, enemy.row);
+  stepDist[startIdx] = 0;
+
+  const qIdx = new Int16Array(CELL_COUNT);
+  let head = 0;
+  let tail = 0;
+  qIdx[tail++] = startIdx;
+
+  const scoreTile = (col: number, row: number, idx: number): number => {
+    let score = Number.isFinite(distToCitadel[idx]) ? distToCitadel[idx] : 999;
+    if (manhattan({ col, row }, CITADEL_POS) <= enemy.attackRange) score -= 0.5;
+    if (enemy.kind === 'enemy_shaman' && frontlineAllies.length > 0) {
+      // Prefer staying within 2 tiles of frontline raiders while staying slightly behind (higher distToCitadel)
+      let nearFrontline = false;
+      let aheadOfAll = true;
+      for (const ally of frontlineAllies) {
+        const d = manhattan({ col, row }, { col: ally.col, row: ally.row });
+        if (d <= 2) nearFrontline = true;
+        if (row <= ally.row) aheadOfAll = false;
+      }
+      if (nearFrontline) score -= 1.6;
+      if (aheadOfAll) score += 2.8;
+    }
+    return score;
+  };
+
+  let bestIdx = startIdx;
+  let bestScore = scoreTile(enemy.col, enemy.row, startIdx) + 0.01;
+
+  while (head < tail) {
+    const curIdx = qIdx[head++];
+    const steps = stepDist[curIdx];
+    const curRow = Math.floor(curIdx / GRID_SIZE);
+    const curCol = curIdx - curRow * GRID_SIZE;
+
+    if (
+      steps > 0 &&
+      occupiedByAny[curIdx] === 0 &&
+      barrelMask[curIdx] === 0 &&
+      towerMask[curIdx] === 0 &&
+      barricadeMask[curIdx] === 0 &&
+      curIdx !== citadelIdx
+    ) {
+      const score = scoreTile(curCol, curRow, curIdx);
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = curIdx;
+      }
+    }
+
+    if (steps >= enemy.moveRange) continue;
+
+    for (const d of DIRS) {
+      const nc = curCol + d.col;
+      const nr = curRow + d.row;
+      if (!isInsideGrid(nc, nr)) continue;
+      if (isCitadelTile(nc, nr)) continue;
+      if (!isTilePassable(nc, nr)) continue;
+
+      const nIdx = cellIndex(nc, nr);
+      if (
+        barrelMask[nIdx] !== 0 ||
+        towerMask[nIdx] !== 0 ||
+        playerMask[nIdx] !== 0 ||
+        barricadeMask[nIdx] !== 0
+      ) {
+        continue;
+      }
+
+      const ns = steps + 1;
+      if (stepDist[nIdx] === -1 || ns < stepDist[nIdx]) {
+        stepDist[nIdx] = ns;
+        parent[nIdx] = curIdx;
+        qIdx[tail++] = nIdx;
+      }
+    }
+  }
+
+  if (bestIdx === startIdx) {
+    return [];
+  }
+
+  const path: TileCoord[] = [];
+  let cursor = bestIdx;
+  while (cursor !== -1 && cursor !== startIdx) {
+    const r = Math.floor(cursor / GRID_SIZE);
+    const c = cursor - r * GRID_SIZE;
+    path.unshift({ col: c, row: r });
+    cursor = parent[cursor];
+  }
+  return path;
+}

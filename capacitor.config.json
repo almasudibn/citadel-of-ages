@@ -1,0 +1,11 @@
+{
+  "appId": "com.citadelofages.game",
+  "appName": "Citadel of Ages",
+  "webDir": "www",
+  "backgroundColor": "#1a1612",
+  "android": {
+    "backgroundColor": "#1a1612",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": true
+  }
+}
