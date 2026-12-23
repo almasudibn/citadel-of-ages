@@ -269,7 +269,27 @@ export class BattleScene extends Phaser.Scene {
   // Board layout metrics
   private boardX = 0;
   private boardY = 0;
-  private tileSize = 52;
+  private tileSize = 64;
+
+  // Camera zoom & pan metrics (full-screen mobile + pinch-to-zoom)
+  private cameraZoom = 1;
+  private minZoom = 0.5;
+  private fitZoom = 0.5;
+  private fillZoom = 1;
+  private maxZoom = 2.4;
+  private zoomMode: 'fit' | 'fill' | 'custom' = 'fill';
+  private hudTopMarginPx = 64;
+  private hudBottomMarginPx = 96;
+  private isDraggingCamera = false;
+  private isPinching = false;
+  private pointerDownId: number | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragStartCamCenterX = 0;
+  private dragStartCamCenterY = 0;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
+  private hasInitialCameraFocus = false;
 
   // Game state
   public screenState: ScreenState = 'title';
@@ -520,7 +540,10 @@ export class BattleScene extends Phaser.Scene {
   }
 
   public create(): void {
-    this.bgRect = this.add.rectangle(0, 0, this.scale.width, this.scale.height, 0x1a1612).setOrigin(0, 0);
+    this.bgRect = this.add
+      .rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width * 4, this.scale.height * 4, 0x1a1612)
+      .setOrigin(0.5, 0.5)
+      .setScrollFactor(0);
     this.boardFrame = this.add.graphics();
     this.terrainLayer = this.add.container(0, 0);
     this.waterRippleGraphics = this.add.graphics();
@@ -535,8 +558,9 @@ export class BattleScene extends Phaser.Scene {
     this.rainGraphics = this.add.graphics().setDepth(40);
     this.initRainDrops();
     this.damageFlashRect = this.add
-      .rectangle(0, 0, this.scale.width, this.scale.height, 0xdc2626, 1)
-      .setOrigin(0, 0)
+      .rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width * 4, this.scale.height * 4, 0xdc2626, 1)
+      .setOrigin(0.5, 0.5)
+      .setScrollFactor(0)
       .setAlpha(0)
       .setDepth(50);
 
@@ -548,10 +572,97 @@ export class BattleScene extends Phaser.Scene {
     this.setupNewMatchData();
     this.layoutBoard(true);
 
-    // Pointer interaction on the grid
+    // Enable 2-finger pinch-to-zoom on touch screens
+    this.input.addPointer(1);
+
+    // Smart Pointer interaction: Tap (select/move/attack) vs 1-Finger Drag (pan) vs 2-Finger Pinch (zoom)
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       gameAudio.unlockAudio();
+      if (this.screenState !== 'playing' || this.hasModalOpen()) {
+        return;
+      }
+
+      const p1 = this.input.pointer1;
+      const p2 = this.input.pointer2;
+      if (p1.isDown && p2.isDown) {
+        this.isPinching = true;
+        this.isDraggingCamera = false;
+        this.pointerDownId = null;
+        this.pinchStartDist = Math.max(10, Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y));
+        this.pinchStartZoom = this.cameraZoom;
+        return;
+      }
+
+      this.pointerDownId = pointer.id;
+      this.isDraggingCamera = false;
+      this.dragStartX = pointer.x;
+      this.dragStartY = pointer.y;
+      const cam = this.cameras.main;
+      this.dragStartCamCenterX = cam.scrollX + cam.width * 0.5;
+      this.dragStartCamCenterY = cam.scrollY + cam.height * 0.5;
+    });
+
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (this.screenState !== 'playing' || this.hasModalOpen()) {
+        return;
+      }
+
+      const p1 = this.input.pointer1;
+      const p2 = this.input.pointer2;
+      if (p1.isDown && p2.isDown) {
+        if (!this.isPinching) {
+          this.isPinching = true;
+          this.isDraggingCamera = false;
+          this.pointerDownId = null;
+          this.pinchStartDist = Math.max(10, Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y));
+          this.pinchStartZoom = this.cameraZoom;
+          return;
+        }
+        const dist = Math.max(10, Phaser.Math.Distance.Between(p1.x, p1.y, p2.x, p2.y));
+        const nextZoom = this.pinchStartZoom * (dist / this.pinchStartDist);
+        this.applyCameraZoom(nextZoom, 'custom');
+        return;
+      }
+
+      if (!pointer.isDown || this.pointerDownId !== pointer.id || this.isPinching) {
+        return;
+      }
+
+      const dx = pointer.x - this.dragStartX;
+      const dy = pointer.y - this.dragStartY;
+      if (!this.isDraggingCamera && Math.hypot(dx, dy) > 10) {
+        this.isDraggingCamera = true;
+      }
+
+      if (this.isDraggingCamera) {
+        const z = Math.max(0.25, this.cameraZoom);
+        const targetCx = this.dragStartCamCenterX - dx / z;
+        const targetCy = this.dragStartCamCenterY - dy / z;
+        this.cameras.main.centerOn(targetCx, targetCy);
+        this.clampCameraScroll();
+      }
+    });
+
+    this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+      const p1 = this.input.pointer1;
+      const p2 = this.input.pointer2;
+
+      if (this.isPinching) {
+        if (!p1.isDown && !p2.isDown) {
+          this.isPinching = false;
+        }
+        return;
+      }
+
+      if (this.pointerDownId !== pointer.id) {
+        return;
+      }
+      const wasDragging = this.isDraggingCamera;
+      this.pointerDownId = null;
+      this.isDraggingCamera = false;
+
       if (
+        wasDragging ||
         this.screenState !== 'playing' ||
         this.phase !== 'player' ||
         this.busyAnimating ||
@@ -559,13 +670,24 @@ export class BattleScene extends Phaser.Scene {
       ) {
         return;
       }
-      const coord = this.screenToTile(pointer.x, pointer.y);
+
+      const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      const coord = this.screenToTile(worldPt.x, worldPt.y);
       if (coord) {
         this.handleTileTap(coord.col, coord.row);
       } else {
         this.clearSelection();
       }
     });
+
+    this.input.on(
+      'wheel',
+      (_pointer: Phaser.Input.Pointer, _gos: unknown, _dx: number, deltaY: number) => {
+        if (this.screenState !== 'playing' || this.hasModalOpen()) return;
+        const factor = deltaY > 0 ? 0.9 : 1.12;
+        this.applyCameraZoom(this.cameraZoom * factor, 'custom');
+      }
+    );
 
     // Keyboard shortcuts for desktop convenience
     this.input.keyboard?.on('keydown-SPACE', () => {
@@ -1098,6 +1220,7 @@ export class BattleScene extends Phaser.Scene {
     this.selectUnit(nextUnit);
 
     const pos = this.tileToScreen(nextUnit.col, nextUnit.row);
+    this.panCameraToTile(nextUnit.col, nextUnit.row);
     this.spawnFocusRing(pos.x, pos.y);
     return true;
   }
@@ -2287,37 +2410,44 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
-    const padY = isShortLandscape ? 4 : isNarrowPortrait ? 6 : 10;
+    const padY = isShortLandscape ? 4 : 6;
     const topMargin =
       measuredTop > 0
         ? measuredTop + padY
         : isShortLandscape
-          ? 46
+          ? 48
           : isNarrowPortrait
-            ? 82
-            : 62;
+            ? 66
+            : 60;
     const bottomMargin =
       measuredBottom > 0
         ? measuredBottom + padY
         : isShortLandscape
-          ? 50
+          ? 52
           : isNarrowPortrait
-            ? 102
-            : 74;
-    const smallPadding = isNarrowPortrait ? 8 : isShortLandscape ? 12 : 16;
+            ? 94
+            : 76;
 
-    const availW = Math.max(160, w - smallPadding);
+    this.hudTopMarginPx = topMargin;
+    this.hudBottomMarginPx = bottomMargin;
+
+    const availW = Math.max(160, w - (isNarrowPortrait ? 4 : 12));
     const availH = Math.max(160, h - topMargin - bottomMargin);
 
-    const maxTileByWidth = Math.floor(availW / GRID_SIZE);
-    const maxTileByHeight = Math.floor(availH / GRID_SIZE);
-    const nextTileSize = Math.max(18, Math.min(maxTileByWidth, maxTileByHeight));
+    // High-resolution base tile size so zoomed-in pixel art stays razor-sharp
+    const nextTileSize = Math.max(64, Math.floor(Math.max(w, h) / GRID_SIZE));
     const boardPx = nextTileSize * GRID_SIZE;
-    const nextBoardX = Math.floor((w - boardPx) / 2);
-    const nextBoardY = Math.floor(topMargin + Math.max(0, (availH - boardPx) / 2));
+    const nextBoardX = 0;
+    const nextBoardY = 0;
 
-    const layoutSig = `${w}x${h}:${nextBoardX},${nextBoardY}:${nextTileSize}`;
+    this.fitZoom = Math.min(availW / boardPx, availH / boardPx);
+    this.fillZoom = Math.max(w / boardPx, h / boardPx);
+    this.minZoom = this.fitZoom * 0.92;
+    this.maxZoom = Math.max(this.fillZoom * 1.65, this.fitZoom * 2.8);
+
+    const layoutSig = `${w}x${h}:${topMargin},${bottomMargin}:${nextTileSize}`;
     if (!force && layoutSig === this.lastLayoutSig) {
+      this.clampCameraScroll();
       return;
     }
     this.lastLayoutSig = layoutSig;
@@ -2326,11 +2456,11 @@ export class BattleScene extends Phaser.Scene {
     this.boardX = nextBoardX;
     this.boardY = nextBoardY;
 
-    this.bgRect.setSize(w, h);
-    this.damageFlashRect?.setSize(w, h);
+    this.bgRect.setPosition(w / 2, h / 2).setSize(w * 4, h * 4);
+    this.damageFlashRect?.setPosition(w / 2, h / 2).setSize(w * 4, h * 4);
 
-    // Outer stone frame (only redrawn on layout change, clamped so it never clips off-screen)
-    const framePad = Math.max(2, Math.min(6, Math.min(this.boardX, w - (this.boardX + boardPx)) - 1));
+    // Outer stone frame around the tactical board
+    const framePad = 5;
     this.boardFrame.clear();
     this.boardFrame.fillStyle(0x2a2118, 1);
     this.boardFrame.fillRoundedRect(
@@ -2338,7 +2468,7 @@ export class BattleScene extends Phaser.Scene {
       this.boardY - framePad,
       boardPx + framePad * 2,
       boardPx + framePad * 2,
-      Math.min(6, framePad + 1)
+      6
     );
     this.boardFrame.lineStyle(2, 0xb89352, 0.9);
     this.boardFrame.strokeRoundedRect(
@@ -2478,6 +2608,138 @@ export class BattleScene extends Phaser.Scene {
     this.redrawTerritoryBorder();
     this.redrawCommanderAura();
     this.redrawHighlights();
+    this.syncCameraAfterLayout();
+  }
+
+  private getDefaultZoom(): { zoom: number; mode: 'fit' | 'fill' } {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const isTallPortrait = h > w * 1.25;
+    if (isTallPortrait) {
+      // Fill the full portrait screen vertically so there are no black gaps & units are large and clear
+      const target = Math.min(this.fillZoom, this.fitZoom * 1.85);
+      return { zoom: Phaser.Math.Clamp(target, this.fitZoom, this.maxZoom), mode: 'fill' };
+    }
+    return { zoom: this.fitZoom, mode: 'fit' };
+  }
+
+  private syncCameraAfterLayout(): void {
+    const cam = this.cameras.main;
+    if (!cam) return;
+    const boardPx = this.tileSize * GRID_SIZE;
+    if (!this.hasInitialCameraFocus) {
+      this.hasInitialCameraFocus = true;
+      const def = this.getDefaultZoom();
+      this.cameraZoom = def.zoom;
+      this.zoomMode = def.mode;
+      cam.setZoom(this.cameraZoom);
+      // Focus slightly toward player's Citadel & frontline on portrait full-screen fill
+      const focusY = def.mode === 'fill' ? boardPx * 0.64 : boardPx * 0.5;
+      cam.centerOn(boardPx * 0.5, focusY);
+      this.clampCameraScroll();
+      gameEvents.emit('zoom-mode', this.zoomMode);
+      return;
+    }
+
+    if (this.zoomMode === 'fit') {
+      this.cameraZoom = this.fitZoom;
+    } else if (this.zoomMode === 'fill') {
+      this.cameraZoom = this.getDefaultZoom().zoom;
+    } else {
+      this.cameraZoom = Phaser.Math.Clamp(this.cameraZoom, this.minZoom, this.maxZoom);
+    }
+    cam.setZoom(this.cameraZoom);
+    this.clampCameraScroll();
+  }
+
+  private applyCameraZoom(nextZoom: number, mode: 'fit' | 'fill' | 'custom'): 'fit' | 'fill' | 'custom' {
+    const cam = this.cameras.main;
+    if (!cam) return this.zoomMode;
+    this.cameraZoom = Phaser.Math.Clamp(nextZoom, this.minZoom, this.maxZoom);
+    if (mode === 'custom') {
+      if (Math.abs(this.cameraZoom - this.fitZoom) < 0.04) {
+        this.zoomMode = 'fit';
+      } else {
+        this.zoomMode = 'custom';
+      }
+    } else {
+      this.zoomMode = mode;
+    }
+    cam.setZoom(this.cameraZoom);
+    this.clampCameraScroll();
+    gameEvents.emit('zoom-mode', this.zoomMode);
+    return this.zoomMode;
+  }
+
+  private clampCameraScroll(): void {
+    const cam = this.cameras.main;
+    if (!cam || this.tileSize <= 0) return;
+
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const z = Math.max(0.25, this.cameraZoom);
+    const boardPx = this.tileSize * GRID_SIZE;
+
+    const viewW = w / z;
+    const viewH = h / z;
+    const topWorld = this.hudTopMarginPx / z;
+    const bottomWorld = this.hudBottomMarginPx / z;
+    const playableH = Math.max(40, viewH - topWorld - bottomWorld);
+
+    let cx = cam.scrollX + cam.width * 0.5;
+    let cy = cam.scrollY + cam.height * 0.5;
+
+    if (boardPx <= viewW) {
+      cx = boardPx * 0.5;
+    } else {
+      const padX = 10 / z;
+      const minCx = viewW * 0.5 - padX;
+      const maxCx = boardPx - viewW * 0.5 + padX;
+      cx = Phaser.Math.Clamp(cx, minCx, maxCx);
+    }
+
+    if (boardPx <= playableH) {
+      // Center cleanly between top HUD and bottom HUD
+      cy = boardPx * 0.5 - (topWorld - bottomWorld) * 0.5;
+    } else {
+      const padY = 10 / z;
+      const minCy = viewH * 0.5 - topWorld - padY;
+      const maxCy = boardPx - viewH * 0.5 + bottomWorld + padY;
+      cy = Phaser.Math.Clamp(cy, minCy, maxCy);
+    }
+
+    cam.centerOn(cx, cy);
+  }
+
+  public panCameraToTile(col: number, row: number): void {
+    const cam = this.cameras.main;
+    if (!cam) return;
+    const pos = this.tileToScreen(col, row);
+    cam.centerOn(pos.x, pos.y);
+    this.clampCameraScroll();
+  }
+
+  public zoomIn(): 'fit' | 'fill' | 'custom' {
+    return this.applyCameraZoom(this.cameraZoom * 1.25, 'custom');
+  }
+
+  public zoomOut(): 'fit' | 'fill' | 'custom' {
+    return this.applyCameraZoom(this.cameraZoom * 0.8, 'custom');
+  }
+
+  public toggleZoomFit(): 'fit' | 'fill' | 'custom' {
+    const boardPx = this.tileSize * GRID_SIZE;
+    if (this.zoomMode === 'fit') {
+      const target = Math.min(this.fillZoom, Math.max(this.fitZoom * 1.85, this.fillZoom));
+      const mode = this.applyCameraZoom(target, 'fill');
+      this.cameras.main?.centerOn(boardPx * 0.5, boardPx * 0.64);
+      this.clampCameraScroll();
+      return mode;
+    }
+    const mode = this.applyCameraZoom(this.fitZoom, 'fit');
+    this.cameras.main?.centerOn(boardPx * 0.5, boardPx * 0.5);
+    this.clampCameraScroll();
+    return mode;
   }
 
   private positionUnitVisual(unit: UnitData): void {
@@ -2490,25 +2752,25 @@ export class BattleScene extends Phaser.Scene {
 
     const spriteScale =
       unit.kind === 'siege_warlord'
-        ? 1.26
+        ? 1.38
         : unit.kind === 'raider_warlord'
-          ? 1.18
+          ? 1.28
           : unit.kind === 'war_elephant'
-            ? 1.14
+            ? 1.26
             : unit.kind === 'commander'
-              ? 1.0
+              ? 1.18
               : unit.kind === 'battering_ram'
-                ? 0.98
+                ? 1.14
                 : unit.kind === 'cavalry' ||
                     unit.kind === 'raider_cavalry' ||
                     unit.kind === 'armoured_swordsman'
-                  ? 0.95
-                  : 0.86;
+                  ? 1.12
+                  : 1.04;
     v.sprite.setDisplaySize(this.tileSize * spriteScale, this.tileSize * spriteScale);
     const ringScale =
-      unit.isBoss || unit.kind === 'war_elephant' ? 0.8 : unit.isCommander ? 0.74 : 0.66;
-    v.shadow.setPosition(0, this.tileSize * 0.25).setSize(this.tileSize * 0.56, this.tileSize * 0.22);
-    v.ring.setPosition(0, this.tileSize * 0.25).setSize(this.tileSize * ringScale, this.tileSize * 0.28);
+      unit.isBoss || unit.kind === 'war_elephant' ? 0.84 : unit.isCommander ? 0.78 : 0.72;
+    v.shadow.setPosition(0, this.tileSize * 0.25).setSize(this.tileSize * 0.62, this.tileSize * 0.24);
+    v.ring.setPosition(0, this.tileSize * 0.25).setSize(this.tileSize * ringScale, this.tileSize * 0.3);
 
     const barW = Math.max(
       20,

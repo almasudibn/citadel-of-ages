@@ -216,6 +216,9 @@ async function boot(): Promise<void> {
   const btnEndTurn = $('btn-end-turn') as HTMLButtonElement;
   const btnMusic = $('btn-music') as HTMLButtonElement;
   const btnSfx = $('btn-sfx') as HTMLButtonElement;
+  const btnZoomIn = $('btn-zoom-in') as HTMLButtonElement;
+  const btnZoomOut = $('btn-zoom-out') as HTMLButtonElement;
+  const btnZoomFit = $('btn-zoom-fit') as HTMLButtonElement;
 
   const endTitle = $('end-title');
   const endStars = $('end-stars');
@@ -867,14 +870,24 @@ async function boot(): Promise<void> {
 
     if (snap.nextWavePreview) {
       const nw = snap.nextWavePreview;
-      const nwSig = `${nw.waveNum}:${nw.label}:${nw.isBoss}:${nw.isCurrentFinal ?? false}`;
+      const isCompact = window.innerWidth <= 520;
+      const nwSig = `${nw.waveNum}:${nw.label}:${nw.isBoss}:${nw.isCurrentFinal ?? false}:${isCompact}`;
       if (nwSig !== lastNextWaveSig) {
         lastNextWaveSig = nwSig;
         hudNextWaveIcon.src = nw.iconPath;
         hudNextWaveIcon.alt = nw.label;
-        hudNextWaveText.textContent = nw.isCurrentFinal
-          ? `Final: W${nw.waveNum} - ${nw.label}`
-          : `Next: W${nw.waveNum} - ${nw.label}`;
+        if (isCompact) {
+          hudNextWaveText.textContent = nw.isBoss
+            ? `W${nw.waveNum} BOSS`
+            : `W${nw.waveNum}`;
+        } else {
+          hudNextWaveText.textContent = nw.isCurrentFinal
+            ? `Final: W${nw.waveNum} - ${nw.label}`
+            : `Next: W${nw.waveNum} - ${nw.label}`;
+        }
+        hudNextWave.title = nw.isCurrentFinal
+          ? `Final Wave: W${nw.waveNum} - ${nw.label}`
+          : `Next Wave: W${nw.waveNum} - ${nw.label}`;
         hudNextWave.classList.toggle('boss-next', nw.isBoss);
       }
     }
@@ -892,13 +905,18 @@ async function boot(): Promise<void> {
         : `Clear Skies (changes in ${snap.nextWeatherIn}T): Normal combat conditions`;
     }
 
-    hudHp.textContent = `${snap.citadelHp}/${snap.citadelMaxHp}`;
+    const isCompactHud = window.innerWidth <= 520;
+    hudHp.textContent = isCompactHud
+      ? `${snap.citadelHp}`
+      : `${snap.citadelHp}/${snap.citadelMaxHp}`;
     const hpPct = Math.max(0, Math.min(100, (snap.citadelHp / snap.citadelMaxHp) * 100));
     hudHpBar.style.width = `${hpPct}%`;
     hudHpBar.style.backgroundColor = hpPct > 35 ? '#4caf50' : '#e53935';
     hudGold.textContent = String(snap.gold);
     hudWood.textContent = String(snap.wood);
-    hudEra.textContent = snap.eraLabel;
+    hudEra.textContent = isCompactHud
+      ? snap.eraLabel.replace(/\s+Age$/i, '')
+      : snap.eraLabel;
 
     if (snap.phase === 'player') {
       hudPhase.textContent = 'PLAYER';
@@ -953,10 +971,13 @@ async function boot(): Promise<void> {
 
     // Top HUD Advance Era button
     if (snap.nextEra) {
-      btnAdvanceEra.textContent = `${snap.nextEra.shortLabel} (${snap.nextEra.goldCost}G ${snap.nextEra.woodCost}W)`;
+      btnAdvanceEra.textContent = isCompactHud
+        ? `↑ ERA ${snap.nextEra.goldCost}/${snap.nextEra.woodCost}`
+        : `${snap.nextEra.shortLabel} (${snap.nextEra.goldCost}G ${snap.nextEra.woodCost}W)`;
+      btnAdvanceEra.title = `Advance to ${snap.nextEra.shortLabel} (${snap.nextEra.goldCost} Gold, ${snap.nextEra.woodCost} Wood)`;
       btnAdvanceEra.disabled = !snap.canAdvanceEra;
     } else {
-      btnAdvanceEra.textContent = 'IRON AGE (MAX)';
+      btnAdvanceEra.textContent = isCompactHud ? 'MAX' : 'IRON AGE (MAX)';
       btnAdvanceEra.disabled = true;
     }
 
@@ -1210,6 +1231,29 @@ async function boot(): Promise<void> {
   btnSfx.addEventListener('click', () => {
     gameAudio.toggleSfx();
     updateAudioButtons();
+  });
+
+  const syncZoomFitLabel = (mode: 'fit' | 'fill' | 'custom') => {
+    btnZoomFit.textContent = mode === 'fit' ? 'FULL' : 'FIT';
+  };
+
+  btnZoomIn.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    syncZoomFitLabel(battleScene.zoomIn());
+  });
+
+  btnZoomOut.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    syncZoomFitLabel(battleScene.zoomOut());
+  });
+
+  btnZoomFit.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    syncZoomFitLabel(battleScene.toggleZoomFit());
+  });
+
+  gameEvents.on('zoom-mode', (mode: 'fit' | 'fill' | 'custom') => {
+    syncZoomFitLabel(mode);
   });
 
   // Expose typed window.game handle for deterministic testing & debugging

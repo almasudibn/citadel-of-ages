@@ -87,47 +87,64 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+      padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
     }
 
     .hud-hidden {
       display: none !important;
     }
 
-    /* Top HUD Bar */
+    /* Top HUD Bar — Compact 2-Row Floating Layout */
     #top-hud {
       pointer-events: auto;
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: center;
-      gap: 4px 6px;
-      background: var(--panel-bg);
-      border: 2px solid var(--panel-border);
-      box-shadow: inset 0 0 0 1px rgba(212, 175, 99, 0.25), 0 4px 12px rgba(0, 0, 0, 0.65);
-      border-radius: 6px;
-      padding: 5px 8px;
-      max-width: 1220px;
+      flex-direction: column;
+      gap: 4px;
+      background: rgba(20, 16, 12, 0.88);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
+      border: 1.5px solid var(--panel-border);
+      box-shadow: inset 0 0 0 1px rgba(212, 175, 99, 0.2), 0 4px 14px rgba(0, 0, 0, 0.7);
+      border-radius: 7px;
+      padding: 4px 6px;
+      max-width: 980px;
       width: 100%;
       margin: 0 auto;
     }
 
-    .hud-stat {
+    .hud-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .hud-group {
       display: flex;
       align-items: center;
       gap: 4px;
-      font-size: 12px;
-      line-height: 1.2;
+      min-width: 0;
+      flex-wrap: nowrap;
+    }
+
+    .hud-stat {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      font-size: 10.5px;
+      line-height: 1.15;
       white-space: nowrap;
       padding: 2px 5px;
-      background: rgba(0, 0, 0, 0.35);
+      background: rgba(0, 0, 0, 0.42);
       border: 1px solid rgba(140, 109, 70, 0.45);
       border-radius: 4px;
     }
 
     .hud-label {
       color: var(--text-muted);
-      font-size: 11px;
+      font-size: 9.5px;
     }
 
     .hud-val {
@@ -148,12 +165,13 @@
     }
 
     .hp-bar-wrap {
-      width: 64px;
-      height: 10px;
+      width: 44px;
+      height: 8px;
       background: #2b1a17;
       border: 1px solid #6b4e31;
       border-radius: 2px;
       overflow: hidden;
+      flex-shrink: 0;
     }
 
     .hp-bar-fill {
@@ -164,9 +182,9 @@
     }
 
     .hud-phase {
-      font-size: 11px;
+      font-size: 9.5px;
       font-weight: 700;
-      padding: 3px 7px;
+      padding: 2px 6px;
       border-radius: 4px;
       background: #254b75;
       border: 1px solid #5998db;
@@ -178,6 +196,138 @@
       background: #7a2121;
       border-color: #e05252;
       color: #ffe8e8;
+    }
+
+    /* Floating Camera Zoom Controls (Right Side) */
+    #zoom-controls {
+      position: fixed;
+      right: max(8px, env(safe-area-inset-right));
+      bottom: calc(108px + env(safe-area-inset-bottom));
+      z-index: 15;
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 4px;
+      background: rgba(20, 16, 12, 0.84);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      border: 1.5px solid var(--panel-border);
+      border-radius: 8px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+    }
+
+    .zoom-btn {
+      width: 38px;
+      height: 36px;
+      padding: 0;
+      background: #2d241b;
+      border: 1.5px solid var(--panel-border);
+      border-radius: 5px;
+      color: var(--text-main);
+      font-family: 'Silkscreen', monospace;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
+    }
+
+    .zoom-btn.zoom-fit-btn {
+      font-size: 9px;
+      height: 30px;
+      color: var(--gold);
+    }
+
+    .zoom-btn:active {
+      transform: scale(0.94);
+      border-color: var(--panel-highlight);
+      background: #443628;
+    }
+
+    @media (max-width: 520px) {
+      #top-hud {
+        padding: 3px 5px;
+        gap: 3px;
+      }
+      .hud-stat {
+        font-size: 9.5px;
+        padding: 2px 4px;
+        gap: 2px;
+      }
+      .hud-label {
+        font-size: 8.5px;
+      }
+      .hp-bar-wrap {
+        width: 30px;
+        height: 7px;
+      }
+      .next-wave-badge {
+        font-size: 9px;
+        padding: 2px 4px;
+        gap: 3px;
+      }
+      .next-wave-icon {
+        width: 14px;
+        height: 14px;
+      }
+      .weather-badge {
+        padding: 2px 4px;
+        font-size: 9px;
+      }
+      #hud-weather-text {
+        display: none;
+      }
+      .top-era-btn {
+        font-size: 9px;
+        min-height: 22px;
+        padding: 2px 5px;
+      }
+      .hud-phase {
+        font-size: 8.5px;
+        padding: 2px 4px;
+      }
+      .audio-btn {
+        min-width: 26px !important;
+        min-height: 24px !important;
+        padding: 2px 4px !important;
+      }
+      .audio-btn span {
+        display: none;
+      }
+      #bottom-hud {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 5px;
+        padding: 5px 6px;
+        background: rgba(20, 16, 12, 0.88);
+        backdrop-filter: blur(5px);
+        -webkit-backdrop-filter: blur(5px);
+      }
+      #thumb-bar {
+        display: grid;
+        grid-template-columns: 1fr 1.35fr 0.8fr 1.35fr;
+        gap: 5px;
+        width: 100%;
+      }
+      #thumb-bar .game-btn {
+        min-height: 40px;
+        padding: 4px 6px;
+        font-size: 10.5px;
+        min-width: 0;
+      }
+      #info-strip {
+        font-size: 10px;
+      }
+      #info-strip .info-sub {
+        font-size: 9px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
     }
 
     .icon-btn {
@@ -1317,8 +1467,7 @@
       }
       #top-hud {
         padding: 4px 6px;
-        gap: 3px 4px;
-        padding-left: max(44px, env(safe-area-inset-left)); /* Keep clear of top-left host menu on mobile */
+        gap: 3px;
       }
       .faction-badge {
         font-size: 10px;
@@ -1493,8 +1642,8 @@
 
     @media (max-width: 400px) {
       #top-hud {
-        gap: 2px 3px;
-        padding: 3px 5px 3px max(42px, env(safe-area-inset-left));
+        gap: 2px;
+        padding: 3px 5px;
       }
       .hud-stat,
       .faction-badge,
@@ -1519,8 +1668,7 @@
     @media (max-height: 460px) {
       #top-hud {
         padding: 3px 6px;
-        gap: 3px 5px;
-        padding-left: max(44px, env(safe-area-inset-left));
+        gap: 3px;
       }
       .faction-badge {
         font-size: 10px;
@@ -2285,55 +2433,74 @@
   <!-- In-Game HUD -->
   <div id="hud-layer" class="hud-hidden">
     <div id="top-hud" role="region" aria-label="Battle Status">
-      <div class="faction-badge" id="hud-faction-badge" title="Active Civilisation">
-        <span class="faction-emblem" id="hud-faction-emblem"></span>
-        <span id="hud-faction-name">ROME</span>
+      <div class="hud-row">
+        <div class="hud-group">
+          <div class="faction-badge" id="hud-faction-badge" title="Active Civilisation">
+            <span class="faction-emblem" id="hud-faction-emblem"></span>
+            <span id="hud-faction-name">ROME</span>
+          </div>
+          <div class="hud-stat">
+            <span class="hud-label">T</span>
+            <span class="hud-val" id="hud-turn">1</span>
+          </div>
+          <div class="hud-stat">
+            <span class="hud-label">W</span>
+            <span class="hud-val" id="hud-wave">1/10</span>
+          </div>
+          <div class="next-wave-badge" id="hud-next-wave" title="Upcoming Wave Preview">
+            <img class="next-wave-icon" id="hud-next-wave-icon" src="assets/sprites/raider.png" alt="Next Wave">
+            <span id="hud-next-wave-text">W2</span>
+          </div>
+          <div class="weather-badge" id="hud-weather" title="Clear Skies: Normal combat conditions">
+            <span class="weather-icon" id="hud-weather-icon" aria-hidden="true"></span>
+            <span id="hud-weather-text">CLEAR</span>
+          </div>
+        </div>
+        <div class="hud-group">
+          <div class="hud-phase" id="hud-phase">PLAYER</div>
+          <div class="audio-toggles">
+            <button id="btn-music" class="audio-btn" type="button" aria-label="Toggle Music" title="Toggle Background Music">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" shape-rendering="crispEdges"><path d="M6 2h7v9h-2V5H8v7H5v-3h1V2z" fill="currentColor" /><rect x="3" y="10" width="3" height="3" fill="currentColor" /><rect x="10" y="9" width="3" height="3" fill="currentColor" /></svg>
+              <span>BGM</span>
+            </button>
+            <button id="btn-sfx" class="audio-btn" type="button" aria-label="Toggle Sound Effects" title="Toggle Sound Effects">
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" shape-rendering="crispEdges"><path d="M2 6h3l4-3v10l-4-3H2V6z" fill="currentColor" /><rect x="11" y="5" width="1.5" height="6" fill="currentColor" /><rect x="13.5" y="3.5" width="1.5" height="9" fill="currentColor" /></svg>
+              <span>SFX</span>
+            </button>
+          </div>
+        </div>
       </div>
-      <div class="hud-stat">
-        <span class="hud-label">TURN</span>
-        <span class="hud-val" id="hud-turn">1</span>
+
+      <div class="hud-row">
+        <div class="hud-group">
+          <div class="hud-stat" title="Citadel Health">
+            <span class="hud-label">HP</span>
+            <div class="hp-bar-wrap"><div class="hp-bar-fill" id="hud-hp-bar"></div></div>
+            <span class="hud-val" id="hud-hp">100/100</span>
+          </div>
+          <div class="hud-stat" title="Gold">
+            <span class="hud-label">G</span>
+            <span class="hud-val gold" id="hud-gold">100</span>
+          </div>
+          <div class="hud-stat" title="Wood">
+            <span class="hud-label">W</span>
+            <span class="hud-val wood" id="hud-wood">60</span>
+          </div>
+        </div>
+        <div class="hud-group">
+          <div class="hud-stat" title="Current Era">
+            <span class="hud-val era" id="hud-era">Bronze</span>
+          </div>
+          <button id="btn-advance-era" class="top-era-btn" type="button" title="Advance to Next Era">↑ CLASSICAL</button>
+        </div>
       </div>
-      <div class="hud-stat">
-        <span class="hud-label">WAVE</span>
-        <span class="hud-val" id="hud-wave">1/10</span>
-      </div>
-      <div class="next-wave-badge" id="hud-next-wave" title="Upcoming Wave Preview">
-        <img class="next-wave-icon" id="hud-next-wave-icon" src="assets/sprites/raider.png" alt="Next Wave">
-        <span id="hud-next-wave-text">Next: W2 - Raiders</span>
-      </div>
-      <div class="weather-badge" id="hud-weather" title="Clear Skies: Normal combat conditions">
-        <span class="weather-icon" id="hud-weather-icon" aria-hidden="true"></span>
-        <span id="hud-weather-text">CLEAR</span>
-      </div>
-      <div class="hud-stat">
-        <span class="hud-label">CITADEL</span>
-        <div class="hp-bar-wrap"><div class="hp-bar-fill" id="hud-hp-bar"></div></div>
-        <span class="hud-val" id="hud-hp">100/100</span>
-      </div>
-      <div class="hud-stat">
-        <span class="hud-label">GOLD</span>
-        <span class="hud-val gold" id="hud-gold">100</span>
-      </div>
-      <div class="hud-stat">
-        <span class="hud-label">WOOD</span>
-        <span class="hud-val wood" id="hud-wood">60</span>
-      </div>
-      <div class="hud-stat">
-        <span class="hud-label">ERA</span>
-        <span class="hud-val era" id="hud-era">Bronze Age</span>
-      </div>
-      <button id="btn-advance-era" class="top-era-btn" type="button" title="Advance to Next Era">CLASSICAL (120G 80W)</button>
-      <div class="hud-phase" id="hud-phase">PLAYER</div>
-      <div class="audio-toggles">
-        <button id="btn-music" class="audio-btn" type="button" aria-label="Toggle Music" title="Toggle Background Music">
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" shape-rendering="crispEdges"><path d="M6 2h7v9h-2V5H8v7H5v-3h1V2z" fill="currentColor" /><rect x="3" y="10" width="3" height="3" fill="currentColor" /><rect x="10" y="9" width="3" height="3" fill="currentColor" /></svg>
-          <span>BGM</span>
-        </button>
-        <button id="btn-sfx" class="audio-btn" type="button" aria-label="Toggle Sound Effects" title="Toggle Sound Effects">
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" shape-rendering="crispEdges"><path d="M2 6h3l4-3v10l-4-3H2V6z" fill="currentColor" /><rect x="11" y="5" width="1.5" height="6" fill="currentColor" /><rect x="13.5" y="3.5" width="1.5" height="9" fill="currentColor" /></svg>
-          <span>SFX</span>
-        </button>
-      </div>
+    </div>
+
+    <!-- Floating Zoom Controls -->
+    <div id="zoom-controls" role="toolbar" aria-label="Map Zoom Controls">
+      <button id="btn-zoom-in" class="zoom-btn" type="button" aria-label="Zoom In" title="Zoom In">+</button>
+      <button id="btn-zoom-fit" class="zoom-btn zoom-fit-btn" type="button" aria-label="Toggle Fit or Full Screen Map" title="Toggle Fit / Fill Map">FIT</button>
+      <button id="btn-zoom-out" class="zoom-btn" type="button" aria-label="Zoom Out" title="Zoom Out">−</button>
     </div>
 
     <div id="bottom-stack">
@@ -2527,7 +2694,6 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/phaser@4.2.1/dist/phaser.min.js" crossorigin="anonymous"></script>
   <script src="dist/bundle.js"></script>
 </body>
 </html>
