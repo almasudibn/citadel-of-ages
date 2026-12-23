@@ -448,6 +448,7 @@ export interface CapturePointSpec {
   col: number;
   row: number;
   name: string;
+  resourceKind?: 'gold' | 'wood';
 }
 
 export interface MapConfig {
@@ -727,13 +728,13 @@ function buildLargeMapConfig(opts: {
   // Contested Villages / Gold Mines across mid-map
   const capturePoints: CapturePointSpec[] = [];
   const cpCount = N >= 24 ? 6 : N >= 18 ? 4 : 3;
-  const cpNames = [
-    'Border Village',
-    'River Gold Mine',
-    'Highland Outpost',
-    'Caravan Hamlet',
-    'Iron Quarry',
-    'Crown Settlement',
+  const cpNames: Array<{ name: string; kind: 'gold' | 'wood' }> = [
+    { name: 'Timber Lumber Mill', kind: 'wood' },
+    { name: 'River Gold Mine', kind: 'gold' },
+    { name: 'Highland Sawmill', kind: 'wood' },
+    { name: 'Caravan Gold Mine', kind: 'gold' },
+    { name: 'Ironwood Mill', kind: 'wood' },
+    { name: 'Crown Gold Mine', kind: 'gold' },
   ];
   for (let i = 0; i < cpCount; i++) {
     const rFrac = 0.32 + (i % 2) * 0.24;
@@ -742,7 +743,8 @@ function buildLargeMapConfig(opts: {
     const c = Math.max(1, Math.min(N - 2, Math.round(N * cFrac)));
     if (grid[r][c] === 'water') r = Math.max(2, r - 1);
     grid[r][c] = 'grass';
-    capturePoints.push({ col: c, row: r, name: cpNames[i % cpNames.length] });
+    const spec = cpNames[i % cpNames.length];
+    capturePoints.push({ col: c, row: r, name: spec.name, resourceKind: spec.kind });
   }
 
   // Ancient Ruins on map flanks
@@ -872,8 +874,8 @@ export const MAPS: Record<MapId, MapConfig> = {
       { col: 8, row: 8, lootType: 'atk_buff', lootAmount: 4 },
     ],
     capturePoints: [
-      { col: 3, row: 5, name: 'River Village' },
-      { col: 7, row: 3, name: 'Bridge Gold Mine' },
+      { col: 3, row: 5, name: 'Timber Lumber Mill', resourceKind: 'wood' },
+      { col: 7, row: 3, name: 'Bridge Gold Mine', resourceKind: 'gold' },
     ],
     ancientRuins: [
       { col: 0, row: 2 },
@@ -915,8 +917,8 @@ export const MAPS: Record<MapId, MapConfig> = {
       { col: 8, row: 8, lootType: 'atk_buff', lootAmount: 4 },
     ],
     capturePoints: [
-      { col: 3, row: 4, name: 'Highland Village' },
-      { col: 6, row: 5, name: 'Silver Mine' },
+      { col: 3, row: 4, name: 'Pine Lumber Mill', resourceKind: 'wood' },
+      { col: 6, row: 5, name: 'Silver Gold Mine', resourceKind: 'gold' },
     ],
     ancientRuins: [
       { col: 0, row: 3 },
@@ -958,8 +960,8 @@ export const MAPS: Record<MapId, MapConfig> = {
       { col: 8, row: 8, lootType: 'atk_buff', lootAmount: 4 },
     ],
     capturePoints: [
-      { col: 4, row: 4, name: 'Woodland Village' },
-      { col: 5, row: 5, name: 'Crossroads Mine' },
+      { col: 4, row: 4, name: 'Woodland Lumber Mill', resourceKind: 'wood' },
+      { col: 5, row: 5, name: 'Crossroads Gold Mine', resourceKind: 'gold' },
     ],
     ancientRuins: [
       { col: 0, row: 3 },
@@ -1001,8 +1003,8 @@ export const MAPS: Record<MapId, MapConfig> = {
       { col: 7, row: 6, lootType: 'atk_buff', lootAmount: 4 },
     ],
     capturePoints: [
-      { col: 1, row: 5, name: 'Oasis Village' },
-      { col: 8, row: 4, name: 'Dune Gold Mine' },
+      { col: 1, row: 5, name: 'Palm Lumber Mill', resourceKind: 'wood' },
+      { col: 8, row: 4, name: 'Dune Gold Mine', resourceKind: 'gold' },
     ],
     ancientRuins: [
       { col: 0, row: 2 },
@@ -1046,8 +1048,8 @@ export const MAPS: Record<MapId, MapConfig> = {
       { col: 9, row: 7, lootType: 'atk_buff', lootAmount: 4 },
     ],
     capturePoints: [
-      { col: 2, row: 4, name: 'Fortress Village' },
-      { col: 7, row: 4, name: 'Volcanic Gold Mine' },
+      { col: 2, row: 4, name: 'Obsidian Lumber Mill', resourceKind: 'wood' },
+      { col: 7, row: 4, name: 'Volcanic Gold Mine', resourceKind: 'gold' },
     ],
     ancientRuins: [
       { col: 0, row: 5 },

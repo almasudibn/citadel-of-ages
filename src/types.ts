@@ -209,6 +209,7 @@ export interface CapturePointData {
   row: number;
   name: string;
   owner: CaptureOwner;
+  resourceKind?: 'gold' | 'wood';
 }
 
 export interface AncientRuinData {

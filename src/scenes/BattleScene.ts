@@ -495,6 +495,7 @@ export class BattleScene extends Phaser.Scene {
     this.load.image('relic_chest', 'assets/sprites/relic_chest.png');
     this.load.image('spike_trap', 'assets/sprites/spike_trap.png');
     this.load.image('village_mine', 'assets/sprites/village_mine.png');
+    this.load.image('lumber_mill', 'assets/sprites/lumber_mill.png');
     this.load.image('ancient_ruins', 'assets/sprites/ancient_ruins.png');
     this.load.image('sorceress', 'assets/sprites/sorceress.png');
     this.load.image('skeleton', 'assets/sprites/skeleton.png');
@@ -1657,6 +1658,7 @@ export class BattleScene extends Phaser.Scene {
         row: spec.row,
         name: spec.name,
         owner: 'neutral',
+        resourceKind: spec.resourceKind ?? 'gold',
       };
       this.capturePoints.push(cp);
       this.createCapturePointVisual(cp);
@@ -2130,22 +2132,33 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private createCapturePointVisual(cp: CapturePointData): void {
+    const isWood = cp.resourceKind === 'wood';
     const container = this.add.container(0, 0);
-    const ring = this.add.ellipse(0, 8, 38, 16, 0x94a3b8, 0.28);
-    ring.setStrokeStyle(2, 0xe2e8f0, 0.85);
-    const sprite = this.add.image(0, 0, 'village_mine').setOrigin(0.5, 0.58);
+    const ring = this.add.ellipse(0, 8, 38, 16, isWood ? 0x22c55e : 0x94a3b8, 0.28);
+    ring.setStrokeStyle(2, isWood ? 0x86efac : 0xe2e8f0, 0.85);
+    const sprite = this.add
+      .image(0, 0, isWood ? 'lumber_mill' : 'village_mine')
+      .setOrigin(0.5, 0.58);
     const tagBg = this.add.rectangle(0, 16, 38, 13, 0x262626, 0.92).setOrigin(0.5);
-    tagBg.setStrokeStyle(1, 0xcbd5e1, 0.9);
+    tagBg.setStrokeStyle(1, isWood ? 0x86efac : 0xcbd5e1, 0.9);
     const tagText = this.add
-      .text(0, 16, '+15G', {
+      .text(0, 16, isWood ? 'MILL' : 'MINE', {
         fontFamily: 'Silkscreen, monospace',
         fontSize: '9px',
         fontStyle: 'bold',
-        color: '#e2e8f0',
+        color: isWood ? '#bbf7d0' : '#e2e8f0',
       })
       .setOrigin(0.5);
     container.add([ring, sprite, tagBg, tagText]);
     this.propLayer.add(container);
+    this.tweens.add({
+      targets: ring,
+      alpha: { from: 0.25, to: 0.55 },
+      duration: 1200,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
     this.capturePointVisuals.set(cp.id, { container, ring, sprite, tagBg, tagText });
     this.positionCapturePointVisual(cp);
   }
@@ -2169,21 +2182,22 @@ export class BattleScene extends Phaser.Scene {
   private refreshCapturePointVisual(cp: CapturePointData): void {
     const cv = this.capturePointVisuals.get(cp.id);
     if (!cv) return;
+    const isWood = cp.resourceKind === 'wood';
     if (cp.owner === 'player') {
       const fac = PLAYER_FACTIONS[this.playerFaction];
-      cv.ring.setFillStyle(fac.primaryColor, 0.42);
-      cv.ring.setStrokeStyle(2.5, fac.secondaryColor, 0.98);
-      cv.tagBg.setFillStyle(fac.primaryColor, 0.95);
-      cv.tagBg.setStrokeStyle(1, fac.secondaryColor, 1);
-      cv.tagText.setText('+15G');
-      cv.tagText.setColor('#fef08a');
+      cv.ring.setFillStyle(isWood ? 0x16a34a : fac.primaryColor, 0.42);
+      cv.ring.setStrokeStyle(2.5, isWood ? 0x86efac : fac.secondaryColor, 0.98);
+      cv.tagBg.setFillStyle(isWood ? 0x14532d : fac.primaryColor, 0.95);
+      cv.tagBg.setStrokeStyle(1, isWood ? 0x86efac : fac.secondaryColor, 1);
+      cv.tagText.setText(isWood ? '+15W' : '+15G');
+      cv.tagText.setColor(isWood ? '#86efac' : '#fef08a');
     } else {
-      cv.ring.setFillStyle(0x94a3b8, 0.24);
-      cv.ring.setStrokeStyle(2, 0xe2e8f0, 0.8);
-      cv.tagBg.setFillStyle(0x1f2937, 0.9);
-      cv.tagBg.setStrokeStyle(1, 0x94a3b8, 0.85);
-      cv.tagText.setText('MINE');
-      cv.tagText.setColor('#cbd5e1');
+      cv.ring.setFillStyle(isWood ? 0x22c55e : 0x94a3b8, 0.24);
+      cv.ring.setStrokeStyle(2, isWood ? 0x86efac : 0xe2e8f0, 0.8);
+      cv.tagBg.setFillStyle(isWood ? 0x143322 : 0x1f2937, 0.9);
+      cv.tagBg.setStrokeStyle(1, isWood ? 0x4ade80 : 0x94a3b8, 0.85);
+      cv.tagText.setText(isWood ? 'MILL' : 'MINE');
+      cv.tagText.setColor(isWood ? '#bbf7d0' : '#cbd5e1');
     }
   }
 
@@ -2328,15 +2342,25 @@ export class BattleScene extends Phaser.Scene {
     container.add([shadow, ring, sprite, hpBg, hpFill, badge, crownGfx, crownBadge, auraPip]);
     this.unitLayer.add(container);
 
-    const bobTween = this.tweens.add({
-      targets: sprite,
-      y: -2.4,
-      duration: 760 + (this.nextEntityId % 5) * 95,
-      delay: (this.nextEntityId % 6) * 110,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
+    const bobTween = unit.isFlying
+      ? this.tweens.add({
+          targets: sprite,
+          y: { from: -6, to: -13 },
+          duration: 680 + (this.nextEntityId % 4) * 70,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        })
+      : this.tweens.add({
+          targets: sprite,
+          y: -3.2,
+          angle: { from: -1.5, to: 1.5 },
+          duration: 720 + (this.nextEntityId % 5) * 90,
+          delay: (this.nextEntityId % 6) * 100,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
 
     this.unitVisuals.set(unit.id, {
       container,
@@ -2711,9 +2735,20 @@ export class BattleScene extends Phaser.Scene {
 
   private createTombstoneVisual(ts: TombstoneData): void {
     const container = this.add.container(0, 0);
+    const mist = this.add.ellipse(0, 8, 34, 14, 0xa855f7, 0.28);
+    mist.setStrokeStyle(1.5, 0xd8b4fe, 0.75);
     const sprite = this.add.image(0, 0, 'tombstone').setOrigin(0.5, 0.56);
-    container.add([sprite]);
+    container.add([mist, sprite]);
     this.propLayer.add(container);
+    this.tweens.add({
+      targets: mist,
+      alpha: { from: 0.2, to: 0.65 },
+      scaleX: { from: 0.92, to: 1.12 },
+      duration: 900,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
     this.tombstoneVisuals.set(ts.id, { container, sprite });
     this.positionTombstoneVisual(ts);
   }
@@ -4012,12 +4047,16 @@ export class BattleScene extends Phaser.Scene {
     const cp = this.capturePoints.find((c) => c.col === col && c.row === row);
     if (cp) {
       gameAudio.playSfx('select');
-      const status = cp.owner === 'player' ? 'CAPTURED (+15 Gold/turn)' : 'NEUTRAL (Move a unit here to capture)';
+      const resLabel = cp.resourceKind === 'wood' ? 'Wood' : 'Gold';
+      const status =
+        cp.owner === 'player'
+          ? `CAPTURED (+${CAPTURE_POINT_GOLD} ${resLabel}/turn)`
+          : 'NEUTRAL (Move a unit here to capture)';
       this.infoTitle = `${cp.name.toUpperCase()} — ${status}`;
       this.infoSub =
         cp.owner === 'player'
-          ? `Generates +${CAPTURE_POINT_GOLD} Gold every turn. Defend it so raiders cannot raze it!`
-          : `Move any player unit onto this tile to claim +${CAPTURE_POINT_GOLD} Gold per turn.`;
+          ? `Generates +${CAPTURE_POINT_GOLD} ${resLabel} & heals standing units +${VILLAGE_REGEN_AMOUNT} HP every turn!`
+          : `Move any player unit onto this tile to claim +${CAPTURE_POINT_GOLD} ${resLabel} per turn.`;
       this.redrawHighlights();
       this.emitHud();
       return;
@@ -5073,6 +5112,18 @@ export class BattleScene extends Phaser.Scene {
     const fromCol = unit.col;
     const fromRow = unit.row;
     const v = this.unitVisuals.get(unit.id);
+    if (v && destCol !== fromCol) {
+      v.sprite.setFlipX(destCol < fromCol);
+    }
+    if (v) {
+      this.tweens.add({
+        targets: v.sprite,
+        y: -11,
+        duration: 110,
+        yoyo: true,
+        ease: 'Quad.easeOut',
+      });
+    }
     unit.col = destCol;
     unit.row = destRow;
     unit.hasMoved = true;
@@ -5418,13 +5469,62 @@ export class BattleScene extends Phaser.Scene {
       this.checkVictoryCondition();
     };
 
+    const atkVis = this.unitVisuals.get(attacker.id);
+    if (atkVis && target.col !== attacker.col) {
+      atkVis.sprite.setFlipX(target.col < attacker.col);
+    }
+
     if (isRanged) {
-      gameAudio.playSfx('arrow_shot');
-      this.launchProjectile(fromPos.x, fromPos.y - 6, toPos.x, toPos.y - 4, 'arrow', finishImpact);
+      gameAudio.playSfx(attacker.kind === 'sorceress' ? 'buff' : 'arrow_shot');
+      if (attacker.kind === 'sorceress') {
+        const orb = this.add.circle(fromPos.x, fromPos.y - 8, 6, 0xc084fc, 1).setStrokeStyle(2, 0xf5d0fe, 1);
+        this.fxLayer.add(orb);
+        this.tweens.add({
+          targets: orb,
+          x: toPos.x,
+          y: toPos.y - 4,
+          duration: 210,
+          ease: 'Cubic.easeInOut',
+          onComplete: () => {
+            orb.destroy();
+            this.spawnSlashEffect(toPos.x, toPos.y, 0xc084fc);
+            finishImpact();
+          },
+        });
+      } else {
+        this.launchProjectile(fromPos.x, fromPos.y - 6, toPos.x, toPos.y - 4, 'arrow', finishImpact);
+      }
     } else {
       gameAudio.playSfx(attacker.kind === 'war_elephant' ? 'knockback' : 'sword_clash');
-      this.playLunge(attacker.id, toPos.x, toPos.y, finishImpact);
+      this.playLunge(attacker.id, toPos.x, toPos.y, () => {
+        this.spawnSlashEffect(toPos.x, toPos.y, attacker.kind === 'war_elephant' ? 0xf59e0b : 0xfde047);
+        finishImpact();
+      });
     }
+  }
+
+  private spawnSlashEffect(x: number, y: number, color: number): void {
+    const ring = this.add
+      .circle(x, y, Math.max(8, this.tileSize * 0.16), color, 0.25)
+      .setStrokeStyle(3, color, 0.95);
+    const slash = this.add.graphics();
+    slash.lineStyle(3.5, 0xffffff, 0.95);
+    slash.lineBetween(x - this.tileSize * 0.28, y - this.tileSize * 0.22, x + this.tileSize * 0.28, y + this.tileSize * 0.22);
+    this.fxLayer.add([ring, slash]);
+    this.tweens.add({
+      targets: ring,
+      scale: 2.1,
+      alpha: 0,
+      duration: 240,
+      ease: 'Quad.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+    this.tweens.add({
+      targets: slash,
+      alpha: 0,
+      duration: 180,
+      onComplete: () => slash.destroy(),
+    });
   }
 
   private resolveBarrelSmash(attacker: UnitData, barrelId: string): void {
@@ -6538,14 +6638,23 @@ export class BattleScene extends Phaser.Scene {
     const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
     this.spawnFloatingText(cPos.x, cPos.y - 28, `+${turnGold} Gold +${TURN_WOOD_INCOME} Wood`, '#fde047');
 
-    // Capture Point Gold income (+15 Gold per player-owned Village/Mine)
+    // Capture Point Resource income (+15 Gold for Mines, +15 Wood for Lumber Mills)
     let captureGoldTotal = 0;
+    let captureWoodTotal = 0;
     for (const cp of this.capturePoints) {
       if (cp.owner === 'player') {
-        this.gold += CAPTURE_POINT_GOLD;
-        captureGoldTotal += CAPTURE_POINT_GOLD;
         const cpPos = this.tileToScreen(cp.col, cp.row);
-        this.spawnFloatingText(cpPos.x, cpPos.y - 20, `+${CAPTURE_POINT_GOLD}G`, '#fde047', 120);
+        if (cp.resourceKind === 'wood') {
+          this.wood += CAPTURE_POINT_GOLD;
+          captureWoodTotal += CAPTURE_POINT_GOLD;
+          this.spawnBurst(cpPos.x, cpPos.y, 0x4ade80, 6);
+          this.spawnFloatingText(cpPos.x, cpPos.y - 20, `+${CAPTURE_POINT_GOLD}W`, '#86efac', 120);
+        } else {
+          this.gold += CAPTURE_POINT_GOLD;
+          captureGoldTotal += CAPTURE_POINT_GOLD;
+          this.spawnBurst(cpPos.x, cpPos.y, 0xfacc15, 6);
+          this.spawnFloatingText(cpPos.x, cpPos.y - 20, `+${CAPTURE_POINT_GOLD}G`, '#fde047', 120);
+        }
       }
     }
 
@@ -6636,8 +6745,11 @@ export class BattleScene extends Phaser.Scene {
 
     // Dynamic Weather: cycle between Clear and Rain every 4 turns (Turns 1-4 Clear, 5-8 Rain, 9-12 Clear...)
     const notes: string[] = [];
-    if (captureGoldTotal > 0) {
-      notes.push(`Villages +${captureGoldTotal}G`);
+    if (captureGoldTotal > 0 || captureWoodTotal > 0) {
+      const parts: string[] = [];
+      if (captureGoldTotal > 0) parts.push(`+${captureGoldTotal}G`);
+      if (captureWoodTotal > 0) parts.push(`+${captureWoodTotal}W`);
+      notes.push(`Mines/Mills ${parts.join(' ')}`);
     }
     const expectedWeather: WeatherType =
       Math.floor((this.turn - 1) / WEATHER_CYCLE_TURNS) % 2 === 1 ? 'rain' : 'clear';
