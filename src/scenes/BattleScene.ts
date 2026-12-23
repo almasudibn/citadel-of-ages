@@ -12,6 +12,8 @@ import {
   COMMANDER_LEVEL_ATK_BONUS,
   COMMANDER_LEVEL_HP_BONUS,
   COMMANDER_MAX_LEVEL,
+  COMMANDER_REVIVE_BASE_GOLD,
+  COMMANDER_REVIVE_STEP_GOLD,
   COMMANDER_XP_THRESHOLDS,
   DIFFICULTIES,
   ELEPHANT_COLLISION_DAMAGE,
@@ -21,6 +23,8 @@ import {
   FIRE_ARROWS_BURN_DMG,
   FIRE_ARROWS_BURN_TURNS,
   FORCED_MARCH_TURNS,
+  GARRISON_ATK_BONUS,
+  GARRISON_HEAL_AMOUNT,
   GRID_SIZE,
   HEAVY_SPIKES_DAMAGE,
   HEAVY_SPIKES_WOOD_DISCOUNT,
@@ -48,9 +52,13 @@ import {
   STARTING_WOOD,
   TERRAIN_INFO,
   TOWER_BLUEPRINTS,
+  TOWER_SELL_REFUND_RATE,
+  TOWER_UPGRADE_ATK_MULT,
+  TOWER_UPGRADE_HP_BONUS,
   TURN_GOLD_INCOME,
   TURN_WOOD_INCOME,
   VETERAN_KILLS_REQ,
+  VILLAGE_REGEN_AMOUNT,
   WAR_TAX_ENEMY_HP_BONUS,
   WAR_TAX_GOLD,
   WAVE_INTERVAL_TURNS,
@@ -135,6 +143,7 @@ import {
   manhattan,
 } from '../tactics';
 import { gameAudio } from '../audio';
+import { gameHaptics } from '../haptics';
 import {
   clearBattleSave,
   formatSaveSummary,
@@ -290,6 +299,10 @@ export class BattleScene extends Phaser.Scene {
   private pinchStartDist = 0;
   private pinchStartZoom = 1;
   private hasInitialCameraFocus = false;
+  private forecastLayer!: Phaser.GameObjects.Container;
+  private commanderDeaths = 0;
+  private commanderLastLevel = 1;
+  private commanderLastXp = 0;
 
   // Game state
   public screenState: ScreenState = 'title';
@@ -554,6 +567,7 @@ export class BattleScene extends Phaser.Scene {
     this.pulseHighlightGraphics = this.add.graphics();
     this.propLayer = this.add.container(0, 0);
     this.unitLayer = this.add.container(0, 0);
+    this.forecastLayer = this.add.container(0, 0).setDepth(35);
     this.fxLayer = this.add.container(0, 0);
     this.rainGraphics = this.add.graphics().setDepth(40);
     this.initRainDrops();
@@ -929,6 +943,7 @@ export class BattleScene extends Phaser.Scene {
     shakeIntensity = 0.006
   ): void {
     this.cameras.main.shake(shakeDuration, shakeIntensity);
+    gameHaptics.heavy();
     if (!this.damageFlashRect || !this.damageFlashRect.active) return;
     this.tweens.killTweensOf(this.damageFlashRect);
     this.damageFlashRect.setAlpha(flashAlpha);
@@ -1573,6 +1588,10 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private setupNewMatchData(): void {
+    this.commanderDeaths = 0;
+    this.commanderLastLevel = 1;
+    this.commanderLastXp = 0;
+    this.hasInitialCameraFocus = false;
     // Interactive Map Objectives: 2 Neutral Villages/Gold Mines + 2 Ancient Ruins
     for (const spec of getActiveCapturePointSpecs()) {
       const cp: CapturePointData = {
@@ -1611,8 +1630,16 @@ export class BattleScene extends Phaser.Scene {
       this.createBarrelVisual(barrel);
     }
 
-    for (const sp of STARTING_UNITS) {
-      this.spawnPlayerUnit(sp.kind, sp.col, sp.row, false);
+    // Spawn starting units relative to CITADEL_POS so all map sizes (10x10..30x30) work seamlessly
+    const startSlots: Array<{ kind: PlayerUnitKind; dc: number; dr: number }> = [
+      { kind: 'commander', dc: -1, dr: 0 },
+      { kind: 'hoplite', dc: 0, dr: -1 },
+      { kind: 'archer', dc: 1, dr: -1 },
+    ];
+    for (const sp of startSlots) {
+      const sc = Math.max(0, Math.min(GRID_SIZE - 1, CITADEL_POS.col + sp.dc));
+      const sr = Math.max(0, Math.min(GRID_SIZE - 1, CITADEL_POS.row + sp.dr));
+      this.spawnPlayerUnit(sp.kind, sc, sr, false);
     }
 
     // Live title-screen preview enemies
@@ -1634,6 +1661,7 @@ export class BattleScene extends Phaser.Scene {
     this.buildTerrainVisuals();
     this.buildResourceVisuals();
     this.lastLayoutSig = '';
+    this.hasInitialCameraFocus = false;
   }
 
   private buildTerrainVisuals(): void {
@@ -1903,7 +1931,10 @@ export class BattleScene extends Phaser.Scene {
     const ratio = Phaser.Math.Clamp(tower.hp / tower.maxHp, 0, 1);
     tv.hpFill.setSize(Math.max(1, barW * ratio), barInnerH);
     tv.hpFill.setFillStyle(ratio > 0.4 ? 0x38bdf8 : 0xfbbf24);
-    tv.badge.setText(tower.upgraded ? '★' : '');
+    const lv = tower.level ?? 1;
+    const stars = lv >= 3 ? '★★' : lv === 2 ? '★' : tower.upgraded ? '★' : '';
+    const garTag = tower.garrisonedUnit ? '🛡' : '';
+    tv.badge.setText(`${garTag}${stars}`);
   }
 
   private createWonderVisual(wonder: WonderData): void {
@@ -2434,8 +2465,8 @@ export class BattleScene extends Phaser.Scene {
     const availW = Math.max(160, w - (isNarrowPortrait ? 4 : 12));
     const availH = Math.max(160, h - topMargin - bottomMargin);
 
-    // High-resolution base tile size so zoomed-in pixel art stays razor-sharp
-    const nextTileSize = Math.max(64, Math.floor(Math.max(w, h) / GRID_SIZE));
+    // High-resolution base tile size capped cleanly so 10x10..30x30 maps stay crisp & lag-free
+    const nextTileSize = Math.max(46, Math.min(76, Math.floor(Math.max(w, h) / Math.min(12, GRID_SIZE))));
     const boardPx = nextTileSize * GRID_SIZE;
     const nextBoardX = 0;
     const nextBoardY = 0;
@@ -2931,11 +2962,11 @@ export class BattleScene extends Phaser.Scene {
     const radius = ERA_CONFIG[this.era].territoryRadius;
     const fac = PLAYER_FACTIONS[this.playerFaction];
 
-    // Subtle interior tint on buildable territory
+    // Subtle interior tint on buildable territory (Citadel + 0 A.D. Tower Territory Push)
     this.territoryGraphics.fillStyle(fac.primaryColor, 0.08);
     for (let row = 0; row < GRID_SIZE; row++) {
       for (let col = 0; col < GRID_SIZE; col++) {
-        if (!isInsideTerritory(col, row, radius)) continue;
+        if (!isInsideTerritory(col, row, radius, this.towers)) continue;
         const x = this.boardX + col * this.tileSize;
         const y = this.boardY + row * this.tileSize;
         this.territoryGraphics.fillRect(x, y, this.tileSize, this.tileSize);
@@ -2946,20 +2977,20 @@ export class BattleScene extends Phaser.Scene {
     const segments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
     for (let row = 0; row < GRID_SIZE; row++) {
       for (let col = 0; col < GRID_SIZE; col++) {
-        if (!isInsideTerritory(col, row, radius)) continue;
+        if (!isInsideTerritory(col, row, radius, this.towers)) continue;
         const x = this.boardX + col * this.tileSize;
         const y = this.boardY + row * this.tileSize;
         const s = this.tileSize;
-        if (!isInsideTerritory(col, row - 1, radius)) {
+        if (!isInsideTerritory(col, row - 1, radius, this.towers)) {
           segments.push({ x1: x, y1: y, x2: x + s, y2: y });
         }
-        if (!isInsideTerritory(col, row + 1, radius)) {
+        if (!isInsideTerritory(col, row + 1, radius, this.towers)) {
           segments.push({ x1: x, y1: y + s, x2: x + s, y2: y + s });
         }
-        if (!isInsideTerritory(col - 1, row, radius)) {
+        if (!isInsideTerritory(col - 1, row, radius, this.towers)) {
           segments.push({ x1: x, y1: y, x2: x, y2: y + s });
         }
-        if (!isInsideTerritory(col + 1, row, radius)) {
+        if (!isInsideTerritory(col + 1, row, radius, this.towers)) {
           segments.push({ x1: x + s, y1: y, x2: x + s, y2: y + s });
         }
       }
@@ -2994,6 +3025,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.highlightGraphics.clear();
     this.pulseHighlightGraphics.clear();
+    this.forecastLayer?.removeAll(true);
     this.hasDrawnHighlights = hasAnything;
     if (!hasAnything) {
       return;
@@ -3051,8 +3083,11 @@ export class BattleScene extends Phaser.Scene {
         }
       }
 
-      // Red attack targets (pulsing glow layer — zero per-frame redraws)
+      // Red attack targets + Ancient Empires Damage Forecast badges
       if (this.attackTargets.length > 0) {
+        const selUnit = this.selectedUnitId
+          ? this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0)
+          : undefined;
         for (const target of this.attackTargets) {
           const x = this.boardX + target.col * this.tileSize;
           const y = this.boardY + target.row * this.tileSize;
@@ -3062,6 +3097,38 @@ export class BattleScene extends Phaser.Scene {
           this.pulseHighlightGraphics.strokeRect(x + 2, y + 2, this.tileSize - 4, this.tileSize - 4);
           this.pulseHighlightGraphics.lineStyle(2, 0xfecaca, 1);
           this.pulseHighlightGraphics.strokeRect(x + 2, y + 2, this.tileSize - 4, this.tileSize - 4);
+
+          if (selUnit && target.type === 'unit' && this.forecastLayer) {
+            const enemy = this.units.find((u) => u.id === target.id && u.hp > 0);
+            if (enemy) {
+              const effAtk = getEffectiveAttackPower(selUnit, this.units, this.weather);
+              const { damage } = computeDamageFromPower(
+                effAtk,
+                enemy.col,
+                enemy.row,
+                enemy.armour,
+                true
+              );
+              const isKill = damage >= enemy.hp;
+              const labelText = isKill ? `KILL! -${damage}` : `-${damage}`;
+              const pos = this.tileToScreen(enemy.col, enemy.row);
+              const pillW = Math.max(32, Math.round(this.tileSize * (isKill ? 0.94 : 0.62)));
+              const pillH = Math.max(13, Math.round(this.tileSize * 0.25));
+              const pillY = pos.y + this.tileSize * 0.34;
+              const bg = this.add
+                .rectangle(pos.x, pillY, pillW, pillH, isKill ? 0x7f1d1d : 0x1a1410, 0.94)
+                .setStrokeStyle(1.5, isKill ? 0xfacc15 : 0xf87171, 1);
+              const txt = this.add
+                .text(pos.x, pillY, labelText, {
+                  fontFamily: 'Silkscreen, monospace',
+                  fontSize: `${Math.max(8, Math.round(this.tileSize * 0.17))}px`,
+                  color: isKill ? '#fde047' : '#fecaca',
+                  fontStyle: 'bold',
+                })
+                .setOrigin(0.5);
+              this.forecastLayer.add([bg, txt]);
+            }
+          }
         }
       }
 
@@ -3566,27 +3633,24 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // 4. Clicking an existing Tower -> inspect it + show range
+    // 4. Clicking an existing Tower -> inspect it + show range + Upgrade / Sell / Garrison menu
     const tappedTower = this.towers.find((t) => t.hp > 0 && t.col === col && t.row === row);
     if (tappedTower) {
       gameAudio.playSfx('select');
+      gameHaptics.light();
       this.inspectedTowerId = tappedTower.id;
+      this.activeMenu = this.buildTowerMenuState(tappedTower);
       const effRange = getTowerEffectiveRange(tappedTower, this.weather);
       const terrain = getTerrainAt(col, row);
       const hillNote = terrain === 'hills' ? ' (+1 Hill)' : '';
       const rainNote = this.weather === 'rain' ? ' (-1 Rain)' : '';
       const splashNote = tappedTower.splash ? ' • Splash AoE' : '';
-      const twinNote =
-        tappedTower.kind === 'ballista' && this.activeBonusCards.includes('twin_bolts')
-          ? ' • Twin Bolts (2x)'
-          : '';
-      const fireNote =
-        tappedTower.kind === 'watchtower' && this.activeBonusCards.includes('fire_arrows')
-          ? ' • Fire Arrows'
-          : '';
-      const upgNote = tappedTower.upgraded ? ' • ★ Empowered' : '';
-      this.infoTitle = `${tappedTower.name.toUpperCase()} — HP ${tappedTower.hp}/${tappedTower.maxHp}`;
-      this.infoSub = `ATK ${tappedTower.atk} • RNG ${effRange}${hillNote}${rainNote}${splashNote}${twinNote}${fireNote}${upgNote}`;
+      const lv = tappedTower.level ?? 1;
+      const garNote = tappedTower.garrisonedUnit
+        ? ` • 🛡 ${tappedTower.garrisonedUnit.name} (+30% ATK, +1 Shot)`
+        : '';
+      this.infoTitle = `${tappedTower.name.toUpperCase()} LV${lv} — HP ${tappedTower.hp}/${tappedTower.maxHp}`;
+      this.infoSub = `ATK ${tappedTower.atk} • RNG ${effRange}${hillNote}${rainNote}${splashNote}${garNote}`;
       this.redrawHighlights();
       this.emitHud();
       return;
@@ -3772,7 +3836,7 @@ export class BattleScene extends Phaser.Scene {
       const info = TERRAIN_INFO[terrain];
       const outsideNote =
         (terrain === 'grass' || terrain === 'hills' || terrain === 'road') &&
-        !isInsideTerritory(col, row, radius)
+        !isInsideTerritory(col, row, radius, this.towers)
           ? ' • Outside territory border (Advance Era to expand)'
           : '';
       this.infoTitle = info.label.toUpperCase();
@@ -3944,13 +4008,19 @@ export class BattleScene extends Phaser.Scene {
       range: bp.range,
       splash,
       upgraded,
+      level: 1,
+      investedGold: goldCost,
+      investedWood: woodCost,
+      garrisonedUnit: null,
     };
 
     this.towers.push(tower);
     this.createTowerVisual(tower);
+    this.redrawTerritoryBorder();
 
     const pos = this.tileToScreen(col, row);
     gameAudio.playSfx('tower_build');
+    gameHaptics.medium();
     this.spawnBurst(pos.x, pos.y, 0xd4af63, 14);
     this.spawnFloatingText(pos.x, pos.y - 18, `${bp.name} Built!`, '#fde047');
 
@@ -3958,9 +4028,300 @@ export class BattleScene extends Phaser.Scene {
     this.selectedTile = null;
     this.inspectedTowerId = tower.id;
     const effRange = getTowerEffectiveRange(tower, this.weather);
-    this.infoTitle = `${tower.name.toUpperCase()} — HP ${tower.hp}/${tower.maxHp}`;
-    this.infoSub = `ATK ${tower.atk} • RNG ${effRange}${tower.splash ? ' • Splash AoE' : ''} • Auto-fires at end of turn`;
+    this.infoTitle = `${tower.name.toUpperCase()} LV1 — HP ${tower.hp}/${tower.maxHp}`;
+    this.infoSub = `ATK ${tower.atk} • RNG ${effRange}${tower.splash ? ' • Splash AoE' : ''} • Expands territory +2`;
 
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
+  private getTowerUpgradeCosts(tower: TowerData): { woodCost: number; goldCost: number } {
+    const bp = TOWER_BLUEPRINTS[tower.kind];
+    const lv = tower.level ?? 1;
+    const mult = lv === 1 ? 0.9 : 1.45;
+    const { woodMult, goldMult } = this.getTowerCostMultipliers();
+    return {
+      woodCost: Math.max(15, Math.round(bp.woodCost * mult * woodMult)),
+      goldCost: Math.max(15, Math.round(bp.goldCost * mult * goldMult)),
+    };
+  }
+
+  private getTowerSellRefund(tower: TowerData): { woodRefund: number; goldRefund: number } {
+    const bp = TOWER_BLUEPRINTS[tower.kind];
+    const invW = tower.investedWood ?? bp.woodCost;
+    const invG = tower.investedGold ?? bp.goldCost;
+    return {
+      woodRefund: Math.max(5, Math.round(invW * TOWER_SELL_REFUND_RATE)),
+      goldRefund: Math.max(5, Math.round(invG * TOWER_SELL_REFUND_RATE)),
+    };
+  }
+
+  private getFreeAdjacentTile(col: number, row: number): TileCoord | null {
+    const dirs = [
+      { dc: 0, dr: 1 },
+      { dc: -1, dr: 0 },
+      { dc: 1, dr: 0 },
+      { dc: 0, dr: -1 },
+      { dc: -1, dr: 1 },
+      { dc: 1, dr: 1 },
+      { dc: -1, dr: -1 },
+      { dc: 1, dr: -1 },
+    ];
+    for (const d of dirs) {
+      const nc = col + d.dc;
+      const nr = row + d.dr;
+      if (!isInsideGrid(nc, nr) || !isTilePassable(nc, nr) || isCitadelTile(nc, nr)) continue;
+      const blocked =
+        this.units.some((u) => u.hp > 0 && u.col === nc && u.row === nr) ||
+        this.towers.some((t) => t.hp > 0 && t.col === nc && t.row === nr) ||
+        this.barricades.some((b) => b.hp > 0 && b.col === nc && b.row === nr) ||
+        this.barrels.some((b) => b.hp > 0 && b.col === nc && b.row === nr) ||
+        (this.wonder && this.wonder.hp > 0 && this.wonder.col === nc && this.wonder.row === nr);
+      if (!blocked) return { col: nc, row: nr };
+    }
+    return null;
+  }
+
+  private buildTowerMenuState(tower: TowerData): ActiveMenuState {
+    const lv = (tower.level ?? 1) as 1 | 2 | 3;
+    const upg = this.getTowerUpgradeCosts(tower);
+    const refund = this.getTowerSellRefund(tower);
+    const canUngarrison =
+      Boolean(tower.garrisonedUnit) && this.getFreeAdjacentTile(tower.col, tower.row) !== null;
+    return {
+      type: 'tower',
+      towerId: tower.id,
+      name: tower.name,
+      kind: tower.kind,
+      level: lv,
+      hp: tower.hp,
+      maxHp: tower.maxHp,
+      atk: tower.atk,
+      range: getTowerEffectiveRange(tower, this.weather),
+      upgradeGoldCost: upg.goldCost,
+      upgradeWoodCost: upg.woodCost,
+      canUpgrade: lv < 3 && this.gold >= upg.goldCost && this.wood >= upg.woodCost,
+      sellGoldRefund: refund.goldRefund,
+      sellWoodRefund: refund.woodRefund,
+      garrisonedUnitName: tower.garrisonedUnit ? tower.garrisonedUnit.name : null,
+      canUngarrison,
+    };
+  }
+
+  public upgradeTower(towerId: string): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    const tower = this.towers.find((t) => t.id === towerId && t.hp > 0);
+    if (!tower) return false;
+    const curLv = (tower.level ?? 1) as 1 | 2 | 3;
+    if (curLv >= 3) return false;
+
+    const { woodCost, goldCost } = this.getTowerUpgradeCosts(tower);
+    if (this.wood < woodCost || this.gold < goldCost) return false;
+
+    this.wood -= woodCost;
+    this.gold -= goldCost;
+    tower.level = (curLv + 1) as 2 | 3;
+    tower.upgraded = true;
+    tower.investedWood = (tower.investedWood ?? TOWER_BLUEPRINTS[tower.kind].woodCost) + woodCost;
+    tower.investedGold = (tower.investedGold ?? TOWER_BLUEPRINTS[tower.kind].goldCost) + goldCost;
+    tower.atk = Math.round(tower.atk * (1 + TOWER_UPGRADE_ATK_MULT));
+    tower.maxHp += TOWER_UPGRADE_HP_BONUS;
+    tower.hp = Math.min(tower.maxHp, tower.hp + TOWER_UPGRADE_HP_BONUS);
+    if (tower.level === 3) {
+      tower.range += 1;
+    }
+
+    this.refreshTowerVisual(tower);
+    const pos = this.tileToScreen(tower.col, tower.row);
+    gameAudio.playSfx('tower_build', 1.0);
+    gameHaptics.medium();
+    this.spawnBurst(pos.x, pos.y, 0xfacc15, 16);
+    this.spawnFloatingText(pos.x, pos.y - 22, `UPGRADED LV${tower.level}!`, '#fde047');
+
+    this.activeMenu = this.buildTowerMenuState(tower);
+    this.infoTitle = `${tower.name.toUpperCase()} LV${tower.level} — HP ${tower.hp}/${tower.maxHp}`;
+    this.infoSub = `ATK ${tower.atk} • RNG ${getTowerEffectiveRange(tower, this.weather)} • Upgraded!`;
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
+  public sellTower(towerId: string): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    const idx = this.towers.findIndex((t) => t.id === towerId && t.hp > 0);
+    if (idx < 0) return false;
+    const tower = this.towers[idx];
+    const { woodRefund, goldRefund } = this.getTowerSellRefund(tower);
+
+    this.wood += woodRefund;
+    this.gold += goldRefund;
+
+    const pos = this.tileToScreen(tower.col, tower.row);
+    const tv = this.towerVisuals.get(tower.id);
+    if (tv) {
+      tv.container.destroy();
+      this.towerVisuals.delete(tower.id);
+    }
+
+    // Safely deploy any garrisoned unit back onto this tile
+    const garUnit = tower.garrisonedUnit;
+    tower.garrisonedUnit = null;
+    tower.hp = 0;
+    this.towers.splice(idx, 1);
+
+    if (garUnit && garUnit.hp > 0) {
+      garUnit.col = tower.col;
+      garUnit.row = tower.row;
+      this.units.push(garUnit);
+      this.createUnitVisual(garUnit);
+      this.positionUnitVisual(garUnit);
+    }
+
+    this.inspectedTowerId = null;
+    this.activeMenu = null;
+    this.redrawTerritoryBorder();
+    this.redrawCommanderAura();
+    gameAudio.playSfx('gold_pickup', 0.9);
+    gameHaptics.light();
+    this.spawnBurst(pos.x, pos.y, 0xf5c542, 12);
+    this.spawnFloatingText(pos.x, pos.y - 18, `+${goldRefund}G +${woodRefund}W`, '#fde047');
+    this.infoTitle = `${tower.name.toUpperCase()} SOLD`;
+    this.infoSub = `Refunded +${goldRefund} Gold and +${woodRefund} Wood (60%).`;
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
+  private getGarrisonTargetForSelected(): TowerData | null {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || !this.selectedUnitId) return null;
+    const unit = this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0);
+    if (!unit || unit.faction !== 'player' || unit.hasAttacked) return null;
+    // War Elephants and Cavalry are too large to garrison inside towers
+    if (unit.kind === 'war_elephant' || unit.kind === 'cavalry') return null;
+
+    const adj = this.towers.find(
+      (t) =>
+        t.hp > 0 &&
+        !t.garrisonedUnit &&
+        chebyshev({ col: unit.col, row: unit.row }, { col: t.col, row: t.row }) === 1
+    );
+    return adj ?? null;
+  }
+
+  public garrisonSelectedUnit(): boolean {
+    const tower = this.getGarrisonTargetForSelected();
+    if (!tower || !this.selectedUnitId) return false;
+    const uIdx = this.units.findIndex((u) => u.id === this.selectedUnitId && u.hp > 0);
+    if (uIdx < 0) return false;
+
+    const unit = this.units[uIdx];
+    unit.hasMoved = true;
+    unit.hasAttacked = true;
+    this.units.splice(uIdx, 1);
+
+    const uv = this.unitVisuals.get(unit.id);
+    if (uv) {
+      uv.container.destroy();
+      this.unitVisuals.delete(unit.id);
+    }
+
+    tower.garrisonedUnit = unit;
+    this.refreshTowerVisual(tower);
+    this.clearSelection();
+    this.inspectedTowerId = tower.id;
+    this.activeMenu = this.buildTowerMenuState(tower);
+    this.redrawCommanderAura();
+
+    const pos = this.tileToScreen(tower.col, tower.row);
+    gameAudio.playSfx('buff', 0.9);
+    gameHaptics.medium();
+    this.spawnBurst(pos.x, pos.y, 0x38bdf8, 12);
+    this.spawnFloatingText(pos.x, pos.y - 20, `GARRISONED! +30% ATK`, '#7dd3fc');
+    this.infoTitle = `${tower.name.toUpperCase()} — GARRISONED`;
+    this.infoSub = `${unit.name} inside: +30% ATK, +1 extra shot, & +${GARRISON_HEAL_AMOUNT} HP/turn.`;
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
+  public ungarrisonTower(towerId: string): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    const tower = this.towers.find((t) => t.id === towerId && t.hp > 0);
+    if (!tower || !tower.garrisonedUnit) return false;
+
+    const freeTile = this.getFreeAdjacentTile(tower.col, tower.row);
+    if (!freeTile) return false;
+
+    const unit = tower.garrisonedUnit;
+    tower.garrisonedUnit = null;
+    unit.col = freeTile.col;
+    unit.row = freeTile.row;
+    unit.hasMoved = false;
+    unit.hasAttacked = false;
+
+    this.units.push(unit);
+    this.createUnitVisual(unit);
+    this.positionUnitVisual(unit);
+    this.refreshTowerVisual(tower);
+    this.redrawCommanderAura();
+
+    const pos = this.tileToScreen(unit.col, unit.row);
+    gameAudio.playSfx('move', 0.9);
+    gameHaptics.light();
+    this.spawnFloatingText(pos.x, pos.y - 18, `${unit.name} DEPLOYED`, '#86efac');
+
+    this.activeMenu = null;
+    this.inspectedTowerId = null;
+    this.selectUnit(unit);
+    return true;
+  }
+
+  private getReviveCommanderCost(): number {
+    return COMMANDER_REVIVE_BASE_GOLD + Math.max(0, this.commanderDeaths - 1) * COMMANDER_REVIVE_STEP_GOLD;
+  }
+
+  private isCommanderAlive(): boolean {
+    const onBoard = this.units.some((u) => u.isCommander && u.hp > 0);
+    const inTower = this.towers.some((t) => t.hp > 0 && t.garrisonedUnit?.isCommander && t.garrisonedUnit.hp > 0);
+    return onBoard || inTower;
+  }
+
+  public reviveCommander(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.isCommanderAlive()) return false;
+    const cost = this.getReviveCommanderCost();
+    if (this.gold < cost) return false;
+
+    const freeTiles = getAdjacentRecruitTiles(
+      this.units,
+      this.barrels,
+      this.towers,
+      this.barricades,
+      this.wonder
+    );
+    if (freeTiles.length === 0) return false;
+
+    this.gold -= cost;
+    const spawn = freeTiles[0];
+    const cmd = this.spawnPlayerUnit('commander', spawn.col, spawn.row, false);
+    if (cmd && this.commanderLastLevel > 1) {
+      const extraLevels = this.commanderLastLevel - 1;
+      cmd.level = this.commanderLastLevel;
+      cmd.xp = this.commanderLastXp;
+      cmd.maxHp += extraLevels * COMMANDER_LEVEL_HP_BONUS;
+      cmd.hp = cmd.maxHp;
+      cmd.atk += extraLevels * COMMANDER_LEVEL_ATK_BONUS;
+      this.refreshUnitVisual(cmd);
+    }
+
+    const pos = this.tileToScreen(spawn.col, spawn.row);
+    gameAudio.playSfx('era_fanfare', 0.9);
+    gameHaptics.success();
+    this.spawnBurst(pos.x, pos.y, 0xfacc15, 18);
+    this.spawnFloatingText(pos.x, pos.y - 22, 'COMMANDER REVIVED!', '#fde047');
+    this.activeMenu = null;
+    this.redrawCommanderAura();
     this.redrawHighlights();
     this.emitHud();
     return true;
@@ -4854,6 +5215,10 @@ export class BattleScene extends Phaser.Scene {
           }
         }
       } else if (defender.isCommander) {
+        this.commanderDeaths += 1;
+        this.commanderLastLevel = defender.level ?? 1;
+        this.commanderLastXp = defender.xp ?? 0;
+        gameHaptics.heavy();
         this.redrawCommanderAura();
       }
     } else {
@@ -5112,8 +5477,12 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    const maxShots =
+    const baseShots =
       tower.kind === 'ballista' && this.activeBonusCards.includes('twin_bolts') ? 2 : 1;
+    const maxShots = baseShots + (tower.garrisonedUnit ? 1 : 0);
+    const effectiveTowerAtk = tower.garrisonedUnit
+      ? Math.round(tower.atk * (1 + GARRISON_ATK_BONUS))
+      : tower.atk;
     const fromPos = this.tileToScreen(tower.col, tower.row);
     const toPos = this.tileToScreen(target.col, target.row);
     const projStyle: ProjectileStyle =
@@ -5137,7 +5506,7 @@ export class BattleScene extends Phaser.Scene {
         // Primary target damage
         if (target.hp > 0) {
           const { damage, reducedByForest, reducedByArmour } = computeDamageFromPower(
-            tower.atk,
+            effectiveTowerAtk,
             target.col,
             target.row,
             target.armour,
@@ -5167,7 +5536,7 @@ export class BattleScene extends Phaser.Scene {
           this.cameras.main.shake(isCatapultImperial ? 160 : 120, isCatapultImperial ? 0.007 : 0.005);
 
           const splashMult = isCatapultImperial ? 0.85 : tower.kind === 'ballista' ? 0.5 : 0.65;
-          const splashPower = Math.max(1, Math.round(tower.atk * splashMult));
+          const splashPower = Math.max(1, Math.round(effectiveTowerAtk * splashMult));
           const adjacentEnemies = this.units.filter((u) => {
             if (u.hp <= 0 || u.faction !== 'enemy' || u.id === target.id) return false;
             return isCatapultImperial
@@ -5535,6 +5904,20 @@ export class BattleScene extends Phaser.Scene {
           if (this.inspectedTowerId === tower.id) {
             this.inspectedTowerId = null;
           }
+          // Eject any garrisoned unit safely onto this tile (taking 30% collapse damage, min 1 HP)
+          if (tower.garrisonedUnit && tower.garrisonedUnit.hp > 0) {
+            const gu = tower.garrisonedUnit;
+            tower.garrisonedUnit = null;
+            gu.col = tower.col;
+            gu.row = tower.row;
+            gu.hp = Math.max(1, gu.hp - Math.round(gu.maxHp * 0.3));
+            this.units.push(gu);
+            this.createUnitVisual(gu);
+            this.positionUnitVisual(gu);
+            this.spawnFloatingText(tPos.x, tPos.y - 46, `${gu.name} EJECTED!`, '#fbbf24');
+          }
+          this.redrawTerritoryBorder();
+          gameHaptics.heavy();
           this.spawnFloatingText(tPos.x, tPos.y - 32, 'TOWER DESTROYED!', '#f87171');
         } else {
           this.refreshTowerVisual(tower);
@@ -5668,6 +6051,29 @@ export class BattleScene extends Phaser.Scene {
 
     // Iron Age Great Wonder: automatically heals all allied units & Citadel by +10 HP
     this.applyWonderTurnHeal();
+
+    // Ancient Empires Village/Citadel Regen (+15 HP) & 0 A.D. Garrison Heal (+10 HP)
+    for (const u of this.units) {
+      if (u.hp <= 0 || u.faction !== 'player' || u.hp >= u.maxHp) continue;
+      const onCitadel = isCitadelTile(u.col, u.row);
+      const onOwnedVillage = this.capturePoints.some(
+        (cp) => cp.owner === 'player' && cp.col === u.col && cp.row === u.row
+      );
+      if (onCitadel || onOwnedVillage) {
+        const healed = Math.min(u.maxHp - u.hp, VILLAGE_REGEN_AMOUNT);
+        u.hp += healed;
+        this.refreshUnitVisual(u);
+        const uPos = this.tileToScreen(u.col, u.row);
+        this.spawnFloatingText(uPos.x, uPos.y - 22, `+${healed} VILLAGE`, '#4ade80', 140);
+      }
+    }
+    for (const t of this.towers) {
+      if (t.hp <= 0 || !t.garrisonedUnit) continue;
+      const gu = t.garrisonedUnit;
+      if (gu.hp > 0 && gu.hp < gu.maxHp) {
+        gu.hp = Math.min(gu.maxHp, gu.hp + GARRISON_HEAL_AMOUNT);
+      }
+    }
 
     // Dynamic Weather: cycle between Clear and Rain every 4 turns (Turns 1-4 Clear, 5-8 Rain, 9-12 Clear...)
     const notes: string[] = [];
@@ -6079,6 +6485,20 @@ export class BattleScene extends Phaser.Scene {
       showRallyBtn,
       rallyCryCooldown: this.rallyCryCooldown,
       canUseRally,
+      showGarrisonBtn: this.getGarrisonTargetForSelected() !== null,
+      garrisonTargetLabel: this.getGarrisonTargetForSelected()?.name ?? '',
+      commanderDead: !this.isCommanderAlive(),
+      reviveCommanderCost: this.getReviveCommanderCost(),
+      canReviveCommander:
+        !this.isCommanderAlive() &&
+        this.gold >= this.getReviveCommanderCost() &&
+        getAdjacentRecruitTiles(
+          this.units,
+          this.barrels,
+          this.towers,
+          this.barricades,
+          this.wonder
+        ).length > 0,
       ownedCapturePoints,
       totalCapturePoints: this.capturePoints.length,
       canUndo: this.canUndoMove(),

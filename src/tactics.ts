@@ -5,6 +5,7 @@ import {
   RAIN_MELEE_ATK_BONUS,
   RALLY_CRY_ATK_BONUS,
   TERRAIN_INFO,
+  TOWER_TERRITORY_PUSH_RADIUS,
   getResourceTileAt,
   getTerrainAt,
   isTilePassable,
@@ -25,7 +26,9 @@ import {
   WonderData,
 } from './types';
 
-const CELL_COUNT = GRID_SIZE * GRID_SIZE;
+function getCellCount(): number {
+  return GRID_SIZE * GRID_SIZE;
+}
 
 function cellIndex(col: number, row: number): number {
   return row * GRID_SIZE + col;
@@ -51,8 +54,22 @@ export function isCitadelTile(col: number, row: number): boolean {
   return col === CITADEL_POS.col && row === CITADEL_POS.row;
 }
 
-export function isInsideTerritory(col: number, row: number, radius: number): boolean {
-  return isInsideGrid(col, row) && manhattan({ col, row }, CITADEL_POS) <= radius;
+export function isInsideTerritory(
+  col: number,
+  row: number,
+  radius: number,
+  towers?: TowerData[]
+): boolean {
+  if (!isInsideGrid(col, row)) return false;
+  if (manhattan({ col, row }, CITADEL_POS) <= radius) return true;
+  if (towers) {
+    for (const t of towers) {
+      if (t.hp > 0 && manhattan({ col, row }, { col: t.col, row: t.row }) <= TOWER_TERRITORY_PUSH_RADIUS) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 export function isAdjacentToCommander(unit: UnitData, units: UnitData[]): boolean {
@@ -237,7 +254,7 @@ export function canBuildTowerAt(
   capturePoints: CapturePointData[] = [],
   ancientRuins: AncientRuinData[] = []
 ): boolean {
-  if (!isInsideTerritory(col, row, territoryRadius)) return false;
+  if (!isInsideTerritory(col, row, territoryRadius, towers)) return false;
   if (isCitadelTile(col, row)) return false;
   const terrain = getTerrainAt(col, row);
   if (terrain !== 'grass' && terrain !== 'hills') return false;
@@ -272,7 +289,7 @@ export function canBuildBarricadeAt(
   capturePoints: CapturePointData[] = [],
   ancientRuins: AncientRuinData[] = []
 ): boolean {
-  if (!isInsideTerritory(col, row, territoryRadius)) return false;
+  if (!isInsideTerritory(col, row, territoryRadius, towers)) return false;
   if (isCitadelTile(col, row)) return false;
   const terrain = getTerrainAt(col, row);
   if (terrain !== 'road') return false;
@@ -309,7 +326,7 @@ export function getReachableTiles(
   const maxSteps = unit.moveRange + bonusMoveRange;
 
   // 0 = empty, 1 = friendly unit / barricade (pass-through), 2 = enemy unit
-  const unitOcc = new Uint8Array(CELL_COUNT);
+  const unitOcc = new Uint8Array(getCellCount());
   for (const u of units) {
     if (u.hp > 0 && u.id !== unit.id) {
       unitOcc[cellIndex(u.col, u.row)] = u.faction === unit.faction ? 1 : 2;
@@ -320,7 +337,7 @@ export function getReachableTiles(
       unitOcc[cellIndex(br.col, br.row)] = 1;
     }
   }
-  const blocked = new Uint8Array(CELL_COUNT);
+  const blocked = new Uint8Array(getCellCount());
   for (const b of barrels) {
     if (b.hp > 0) blocked[cellIndex(b.col, b.row)] = 1;
   }
@@ -331,15 +348,15 @@ export function getReachableTiles(
     blocked[cellIndex(wonder.col, wonder.row)] = 1;
   }
 
-  const visited = new Int8Array(CELL_COUNT);
+  const visited = new Int8Array(getCellCount());
   visited.fill(-1);
 
   const startIdx = cellIndex(unit.col, unit.row);
   visited[startIdx] = 0;
 
-  const qCol = new Int8Array(CELL_COUNT);
-  const qRow = new Int8Array(CELL_COUNT);
-  const qDist = new Int8Array(CELL_COUNT);
+  const qCol = new Int8Array(getCellCount());
+  const qRow = new Int8Array(getCellCount());
+  const qDist = new Int8Array(getCellCount());
   let head = 0;
   let tail = 0;
   qCol[tail] = unit.col;
@@ -510,7 +527,7 @@ export function getAdjacentRecruitTiles(
   barricades: BarricadeData[] = [],
   wonder: WonderData | null = null
 ): TileCoord[] {
-  const occupied = new Uint8Array(CELL_COUNT);
+  const occupied = new Uint8Array(getCellCount());
   occupied[cellIndex(CITADEL_POS.col, CITADEL_POS.row)] = 1;
   for (const u of units) {
     if (u.hp > 0) occupied[cellIndex(u.col, u.row)] = 1;
@@ -555,8 +572,8 @@ export function getReachableRelicSpawnTiles(
   relics: RelicData[]
 ): TileCoord[] {
   // BFS from Citadel across all passable non-water tiles to guarantee reachability
-  const reachable = new Uint8Array(CELL_COUNT);
-  const qIdx = new Int16Array(CELL_COUNT);
+  const reachable = new Uint8Array(getCellCount());
+  const qIdx = new Int16Array(getCellCount());
   let head = 0;
   let tail = 0;
   const startIdx = cellIndex(CITADEL_POS.col, CITADEL_POS.row);
@@ -579,7 +596,7 @@ export function getReachableRelicSpawnTiles(
     }
   }
 
-  const occupied = new Uint8Array(CELL_COUNT);
+  const occupied = new Uint8Array(getCellCount());
   occupied[startIdx] = 1;
   for (const u of units) {
     if (u.hp > 0) occupied[cellIndex(u.col, u.row)] = 1;
@@ -641,8 +658,8 @@ export function chooseEnemyMove(
     return [];
   }
 
-  const occupiedByAny = new Uint8Array(CELL_COUNT);
-  const playerMask = new Uint8Array(CELL_COUNT);
+  const occupiedByAny = new Uint8Array(getCellCount());
+  const playerMask = new Uint8Array(getCellCount());
   for (const u of units) {
     if (u.hp > 0 && u.id !== enemy.id) {
       const idx = cellIndex(u.col, u.row);
@@ -652,34 +669,34 @@ export function chooseEnemyMove(
       }
     }
   }
-  const barrelMask = new Uint8Array(CELL_COUNT);
+  const barrelMask = new Uint8Array(getCellCount());
   for (const b of barrels) {
     if (b.hp > 0) barrelMask[cellIndex(b.col, b.row)] = 1;
   }
-  const towerMask = new Uint8Array(CELL_COUNT);
+  const towerMask = new Uint8Array(getCellCount());
   for (const t of towers) {
     if (t.hp > 0) towerMask[cellIndex(t.col, t.row)] = 1;
   }
   if (wonder && wonder.hp > 0) {
     towerMask[cellIndex(wonder.col, wonder.row)] = 1;
   }
-  const barricadeMask = new Uint8Array(CELL_COUNT);
+  const barricadeMask = new Uint8Array(getCellCount());
   for (const br of barricades) {
     if (br.hp > 0) barricadeMask[cellIndex(br.col, br.row)] = 1;
   }
 
   // Dijkstra from Citadel backwards over passable tiles (water is strictly impassable)
-  const distToCitadel = new Float32Array(CELL_COUNT);
+  const distToCitadel = new Float32Array(getCellCount());
   distToCitadel.fill(Infinity);
-  const settled = new Uint8Array(CELL_COUNT);
+  const settled = new Uint8Array(getCellCount());
 
   const citadelIdx = cellIndex(CITADEL_POS.col, CITADEL_POS.row);
   distToCitadel[citadelIdx] = 0;
 
-  for (let iter = 0; iter < CELL_COUNT; iter++) {
+  for (let iter = 0; iter < getCellCount(); iter++) {
     let curIdx = -1;
     let bestD = Infinity;
-    for (let i = 0; i < CELL_COUNT; i++) {
+    for (let i = 0; i < getCellCount(); i++) {
       if (settled[i] === 0 && distToCitadel[i] < bestD) {
         bestD = distToCitadel[i];
         curIdx = i;
@@ -721,15 +738,15 @@ export function chooseEnemyMove(
       : [];
 
   // BFS all reachable empty passable tiles for this enemy within moveRange
-  const parent = new Int16Array(CELL_COUNT);
+  const parent = new Int16Array(getCellCount());
   parent.fill(-1);
-  const stepDist = new Int8Array(CELL_COUNT);
+  const stepDist = new Int8Array(getCellCount());
   stepDist.fill(-1);
 
   const startIdx = cellIndex(enemy.col, enemy.row);
   stepDist[startIdx] = 0;
 
-  const qIdx = new Int16Array(CELL_COUNT);
+  const qIdx = new Int16Array(getCellCount());
   let head = 0;
   let tail = 0;
   qIdx[tail++] = startIdx;

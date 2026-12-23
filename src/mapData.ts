@@ -18,7 +18,7 @@ import {
   WavePreviewInfo,
 } from './types';
 
-export const GRID_SIZE = 10;
+export let GRID_SIZE = 10;
 export const MAX_WAVES = 10;
 export const WAVE_INTERVAL_TURNS = 3;
 export const CITADEL_MAX_HP = 100;
@@ -88,7 +88,18 @@ export const RELIC_HEAL_REWARD = 25;
 export const WEATHER_CYCLE_TURNS = 4;
 export const RAIN_MELEE_ATK_BONUS = 0.15; // +15% Attack for melee units during Rain
 
-export const CITADEL_POS: TileCoord = { col: 4, row: 9 };
+// New Tactical Gameplay Constants (Ancient Empires + 0 A.D. + Defenders of the Gates)
+export const VILLAGE_REGEN_AMOUNT = 15;
+export const GARRISON_HEAL_AMOUNT = 10;
+export const GARRISON_ATK_BONUS = 0.3; // +30% ATK & bonus volley when a unit is garrisoned
+export const TOWER_TERRITORY_PUSH_RADIUS = 2;
+export const TOWER_SELL_REFUND_RATE = 0.6;
+export const TOWER_UPGRADE_ATK_MULT = 0.35; // +35% ATK per tower level
+export const TOWER_UPGRADE_HP_BONUS = 30;
+export const COMMANDER_REVIVE_BASE_GOLD = 60;
+export const COMMANDER_REVIVE_STEP_GOLD = 30;
+
+export let CITADEL_POS: TileCoord = { col: 4, row: 9 };
 
 export interface BonusCardConfig {
   id: BonusCardId;
@@ -427,6 +438,8 @@ export interface CapturePointSpec {
 export interface MapConfig {
   id: MapId;
   name: string;
+  size?: number;
+  citadelPos?: TileCoord;
   biome: BiomeId;
   biomeLabel: string;
   biomeAccentHex: string;
@@ -586,12 +599,212 @@ const IMPERIAL_SIEGE_RAW: string[] = [
   'GGGGRGGGGG',
 ];
 
+function buildLargeMapConfig(opts: {
+  id: MapId;
+  name: string;
+  size: number;
+  biome: BiomeId;
+  biomeLabel: string;
+  biomeAccentHex: string;
+  shortDesc: string;
+  lanes: number[];
+  riverRows: number[];
+  forestDensity: number;
+  hillDensity: number;
+  seed: number;
+}): MapConfig {
+  const N = opts.size;
+  const citCol = Math.floor(N / 2);
+  const citRow = N - 1;
+  const grid: TerrainType[][] = Array.from({ length: N }, () =>
+    Array.from({ length: N }, () => 'grass' as TerrainType)
+  );
+
+  // Deterministic PRNG for consistent tactical layouts
+  let s = opts.seed >>> 0;
+  const rand = (): number => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  // Scatter forests & hills organically
+  for (let r = 1; r < N - 1; r++) {
+    for (let c = 0; c < N; c++) {
+      const v = rand();
+      if (v < opts.forestDensity) {
+        grid[r][c] = 'forest';
+      } else if (v < opts.forestDensity + opts.hillDensity) {
+        grid[r][c] = 'hills';
+      }
+    }
+  }
+
+  // Carve rivers
+  for (const rr of opts.riverRows) {
+    if (rr > 1 && rr < N - 2) {
+      for (let c = 0; c < N; c++) {
+        grid[rr][c] = 'water';
+      }
+    }
+  }
+
+  // Carve highways from each lane spawn down to Citadel
+  const convergeRow = Math.max(2, N - 3);
+  for (const laneCol of opts.lanes) {
+    for (let r = 0; r <= convergeRow; r++) {
+      grid[r][laneCol] = opts.riverRows.includes(r) ? 'bridge' : 'road';
+    }
+    const step = laneCol <= citCol ? 1 : -1;
+    for (let c = laneCol; c !== citCol; c += step) {
+      grid[convergeRow][c] = 'road';
+    }
+  }
+  for (let r = convergeRow; r <= citRow; r++) {
+    grid[r][citCol] = 'road';
+  }
+  // Clear immediate Citadel deployment ring so units always have room
+  for (let dr = -1; dr <= 0; dr++) {
+    for (let dc = -2; dc <= 2; dc++) {
+      const rr = citRow + dr;
+      const cc = citCol + dc;
+      if (rr >= 0 && rr < N && cc >= 0 && cc < N && grid[rr][cc] === 'water') {
+        grid[rr][cc] = 'grass';
+      }
+    }
+  }
+  grid[citRow][citCol] = 'road';
+
+  const spawnTiles: TileCoord[] = [];
+  const spawnMarkerTiles: TileCoord[] = [];
+  const previewEnemyTiles: TileCoord[] = [];
+  for (const c of opts.lanes) {
+    spawnTiles.push({ col: c, row: 0 });
+    spawnMarkerTiles.push({ col: c, row: 0 });
+    previewEnemyTiles.push({ col: c, row: 1 });
+    if (c - 1 >= 0) spawnTiles.push({ col: c - 1, row: 0 });
+    if (c + 1 < N) spawnTiles.push({ col: c + 1, row: 0 });
+  }
+
+  // Resource camps near player territory
+  const resourceTiles: ResourceTileData[] = [];
+  const campOffsets = [
+    { dc: -2, dr: -1, kind: 'wood' as const, label: 'Lumber Grove' },
+    { dc: 2, dr: -1, kind: 'gold' as const, label: 'Gold Seam' },
+    { dc: -3, dr: -3, kind: 'wood' as const, label: 'Timber Camp' },
+    { dc: 3, dr: -3, kind: 'gold' as const, label: 'Imperial Vein' },
+  ];
+  const campCount = N >= 20 ? 4 : 2;
+  for (let i = 0; i < campCount; i++) {
+    const o = campOffsets[i];
+    const c = Math.max(1, Math.min(N - 2, citCol + o.dc));
+    const r = Math.max(2, Math.min(N - 2, citRow + o.dr));
+    grid[r][c] = o.kind === 'wood' ? 'forest' : 'hills';
+    resourceTiles.push({
+      col: c,
+      row: r,
+      kind: o.kind,
+      amount: RESOURCE_TILE_BONUS,
+      label: o.label,
+    });
+  }
+
+  // Contested Villages / Gold Mines across mid-map
+  const capturePoints: CapturePointSpec[] = [];
+  const cpCount = N >= 24 ? 6 : N >= 18 ? 4 : 3;
+  const cpNames = [
+    'Border Village',
+    'River Gold Mine',
+    'Highland Outpost',
+    'Caravan Hamlet',
+    'Iron Quarry',
+    'Crown Settlement',
+  ];
+  for (let i = 0; i < cpCount; i++) {
+    const rFrac = 0.32 + (i % 2) * 0.24;
+    const cFrac = (i + 1) / (cpCount + 1);
+    let r = Math.max(2, Math.min(N - 4, Math.round(N * rFrac)));
+    const c = Math.max(1, Math.min(N - 2, Math.round(N * cFrac)));
+    if (grid[r][c] === 'water') r = Math.max(2, r - 1);
+    grid[r][c] = 'grass';
+    capturePoints.push({ col: c, row: r, name: cpNames[i % cpNames.length] });
+  }
+
+  // Ancient Ruins on map flanks
+  const ancientRuins: TileCoord[] = [];
+  const ruinRows = N >= 24 ? [Math.floor(N * 0.3), Math.floor(N * 0.65)] : [Math.floor(N * 0.45)];
+  for (const rr of ruinRows) {
+    const rSafe = grid[rr][1] === 'water' ? Math.max(2, rr - 1) : rr;
+    grid[rSafe][1] = 'grass';
+    grid[rSafe][N - 2] = 'grass';
+    ancientRuins.push({ col: 1, row: rSafe }, { col: N - 2, row: rSafe });
+  }
+
+  // Supply barrels along approaches
+  const initialBarrels: BarrelPlacement[] = [];
+  const lootCycle: Array<{ t: 'gold' | 'atk_buff' | 'heal'; a: number }> = [
+    { t: 'gold', a: 30 },
+    { t: 'atk_buff', a: 5 },
+    { t: 'heal', a: 20 },
+  ];
+  const barrelCount = Math.min(10, Math.floor(N / 3));
+  for (let i = 0; i < barrelCount; i++) {
+    const c = Math.max(1, Math.min(N - 2, Math.floor(((i + 0.5) / barrelCount) * (N - 2)) + 1));
+    let r = Math.max(2, Math.min(N - 3, Math.floor(N * (0.25 + (i % 3) * 0.22))));
+    if (grid[r][c] === 'water') r = Math.max(2, r - 1);
+    const lc = lootCycle[i % lootCycle.length];
+    initialBarrels.push({ col: c, row: r, lootType: lc.t, lootAmount: lc.a });
+  }
+
+  const rawMap = grid.map((row) =>
+    row
+      .map((t) =>
+        t === 'forest'
+          ? 'F'
+          : t === 'hills'
+            ? 'H'
+            : t === 'road'
+              ? 'R'
+              : t === 'water'
+                ? 'W'
+                : t === 'bridge'
+                  ? 'B'
+                  : 'G'
+      )
+      .join('')
+  );
+
+  return {
+    id: opts.id,
+    name: opts.name,
+    size: N,
+    citadelPos: { col: citCol, row: citRow },
+    biome: opts.biome,
+    biomeLabel: opts.biomeLabel,
+    biomeAccentHex: opts.biomeAccentHex,
+    shortDesc: opts.shortDesc,
+    rawMap,
+    grid,
+    spawnTiles,
+    spawnMarkerTiles,
+    previewEnemyTiles,
+    resourceTiles,
+    initialBarrels,
+    capturePoints,
+    ancientRuins,
+  };
+}
+
 export const MAP_ORDER: MapId[] = [
   'river_crossing',
   'mountain_pass',
   'twin_roads',
   'desert_oasis',
   'imperial_siege',
+  'bronze_frontier',
+  'alpine_citadel',
+  'silvan_ambush',
+  'sultan_dunes',
+  'grand_empire',
 ];
 
 export const MAPS: Record<MapId, MapConfig> = {
@@ -812,6 +1025,76 @@ export const MAPS: Record<MapId, MapConfig> = {
       { col: 9, row: 5 },
     ],
   },
+  bronze_frontier: buildLargeMapConfig({
+    id: 'bronze_frontier',
+    name: 'Bronze Frontier',
+    size: 14,
+    biome: 'grassland',
+    biomeLabel: '14×14 Grassland',
+    biomeAccentHex: '#4ade80',
+    shortDesc: '14×14 • 3 river bridges',
+    lanes: [3, 7, 10],
+    riverRows: [6],
+    forestDensity: 0.16,
+    hillDensity: 0.1,
+    seed: 1401,
+  }),
+  alpine_citadel: buildLargeMapConfig({
+    id: 'alpine_citadel',
+    name: 'Alpine Citadel',
+    size: 16,
+    biome: 'highland',
+    biomeLabel: '16×16 Highland',
+    biomeAccentHex: '#93c5fd',
+    shortDesc: '16×16 • Twin ridges',
+    lanes: [4, 11],
+    riverRows: [7],
+    forestDensity: 0.1,
+    hillDensity: 0.24,
+    seed: 1602,
+  }),
+  silvan_ambush: buildLargeMapConfig({
+    id: 'silvan_ambush',
+    name: 'Silvan Ambush',
+    size: 20,
+    biome: 'forest',
+    biomeLabel: '20×20 Forest',
+    biomeAccentHex: '#22c55e',
+    shortDesc: '20×20 • Dense woods & 4 mines',
+    lanes: [4, 10, 15],
+    riverRows: [9],
+    forestDensity: 0.26,
+    hillDensity: 0.08,
+    seed: 2003,
+  }),
+  sultan_dunes: buildLargeMapConfig({
+    id: 'sultan_dunes',
+    name: "Sultan's Dunes",
+    size: 24,
+    biome: 'desert',
+    biomeLabel: '24×24 Desert',
+    biomeAccentHex: '#fbbf24',
+    shortDesc: '24×24 • Twin oases & caravans',
+    lanes: [5, 12, 18],
+    riverRows: [8, 15],
+    forestDensity: 0.08,
+    hillDensity: 0.14,
+    seed: 2404,
+  }),
+  grand_empire: buildLargeMapConfig({
+    id: 'grand_empire',
+    name: 'Grand Empire',
+    size: 30,
+    biome: 'volcanic',
+    biomeLabel: '30×30 Epic',
+    biomeAccentHex: '#f87171',
+    shortDesc: '30×30 • 3 highways, 2 rivers, 6 mines',
+    lanes: [6, 15, 23],
+    riverRows: [10, 19],
+    forestDensity: 0.12,
+    hillDensity: 0.16,
+    seed: 3005,
+  }),
 };
 
 let activeMapId: MapId = 'river_crossing';
@@ -819,6 +1102,9 @@ let activeMapId: MapId = 'river_crossing';
 export function setActiveMap(mapId: MapId): void {
   if (mapId in MAPS) {
     activeMapId = mapId;
+    const m = MAPS[mapId];
+    GRID_SIZE = m.size ?? m.grid.length;
+    CITADEL_POS = m.citadelPos ? { ...m.citadelPos } : { col: 4, row: 9 };
   }
 }
 

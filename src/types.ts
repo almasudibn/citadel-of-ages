@@ -8,7 +8,12 @@ export type MapId =
   | 'mountain_pass'
   | 'twin_roads'
   | 'desert_oasis'
-  | 'imperial_siege';
+  | 'imperial_siege'
+  | 'bronze_frontier'
+  | 'alpine_citadel'
+  | 'silvan_ambush'
+  | 'sultan_dunes'
+  | 'grand_empire';
 export type BiomeId = 'grassland' | 'highland' | 'forest' | 'desert' | 'volcanic';
 export type DifficultyId = 'casual' | 'standard' | 'commander';
 
@@ -201,6 +206,10 @@ export interface TowerData {
   range: number;
   splash: boolean;
   upgraded: boolean;
+  level?: 1 | 2 | 3;
+  investedGold?: number;
+  investedWood?: number;
+  garrisonedUnit?: UnitData | null;
 }
 
 export interface BarricadeData {
@@ -243,6 +252,24 @@ export interface RelicData {
 export type ActiveMenuState =
   | { type: 'build'; col: number; row: number; terrainLabel: string; hasHillBonus: boolean }
   | { type: 'barricade'; col: number; row: number }
+  | {
+      type: 'tower';
+      towerId: string;
+      name: string;
+      kind: TowerKind;
+      level: 1 | 2 | 3;
+      hp: number;
+      maxHp: number;
+      atk: number;
+      range: number;
+      upgradeGoldCost: number;
+      upgradeWoodCost: number;
+      canUpgrade: boolean;
+      sellGoldRefund: number;
+      sellWoodRefund: number;
+      garrisonedUnitName: string | null;
+      canUngarrison: boolean;
+    }
   | { type: 'recruit' }
   | null;
 
@@ -309,6 +336,9 @@ export interface BattleSaveData {
   rallyCryCooldown?: number;
   trapsTriggered?: number;
   villagesCaptured?: number;
+  commanderDeaths?: number;
+  commanderLastLevel?: number;
+  commanderLastXp?: number;
 }
 
 export interface HudSnapshot {
@@ -366,6 +396,11 @@ export interface HudSnapshot {
   showRallyBtn: boolean;
   rallyCryCooldown: number;
   canUseRally: boolean;
+  showGarrisonBtn: boolean;
+  garrisonTargetLabel: string;
+  canReviveCommander: boolean;
+  reviveCommanderCost: number;
+  commanderDead: boolean;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

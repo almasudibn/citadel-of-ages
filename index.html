@@ -198,12 +198,12 @@
       color: #ffe8e8;
     }
 
-    /* Floating Camera Zoom Controls (Right Side) */
+    /* Floating Camera Zoom Controls (Right Side, below Top HUD so it never overlaps context menus) */
     #zoom-controls {
       position: fixed;
       right: max(8px, env(safe-area-inset-right));
-      bottom: calc(108px + env(safe-area-inset-bottom));
-      z-index: 15;
+      top: max(74px, calc(env(safe-area-inset-top) + 72px));
+      z-index: 9;
       pointer-events: auto;
       display: flex;
       flex-direction: column;
@@ -778,6 +778,26 @@
     .game-btn.rally-btn:disabled {
       animation: none;
       box-shadow: none;
+    }
+
+    .game-btn.garrison-btn {
+      background: #1d4ed8;
+      border-color: #93c5fd;
+      color: #eff6ff;
+      min-height: 38px;
+      padding: 4px 10px;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+
+    .game-btn.garrison-btn:hover:not(:disabled) {
+      background: #2563eb;
+    }
+
+    .map-grid {
+      max-height: 210px;
+      overflow-y: auto;
+      padding-right: 2px;
     }
 
     @keyframes rallyGlow {
@@ -2523,6 +2543,7 @@
           <div class="info-actions">
             <button id="btn-repair" class="game-btn repair-btn hud-hidden" type="button">REPAIR (15W)</button>
             <button id="btn-trap" class="game-btn trap-btn hud-hidden" type="button">TRAP (15W)</button>
+            <button id="btn-garrison" class="game-btn garrison-btn hud-hidden" type="button">🛡 GARRISON</button>
             <button id="btn-rally" class="game-btn rally-btn hud-hidden" type="button">★ RALLY CRY</button>
           </div>
         </div>

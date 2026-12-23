@@ -208,6 +208,7 @@ async function boot(): Promise<void> {
   const btnMainMenu = $('btn-main-menu') as HTMLButtonElement;
   const btnRepair = $('btn-repair') as HTMLButtonElement;
   const btnTrap = $('btn-trap') as HTMLButtonElement;
+  const btnGarrison = $('btn-garrison') as HTMLButtonElement;
   const btnRally = $('btn-rally') as HTMLButtonElement;
   const btnAdvanceEra = $('btn-advance-era') as HTMLButtonElement;
   const btnUndo = $('btn-undo') as HTMLButtonElement;
@@ -680,7 +681,9 @@ async function boot(): Promise<void> {
         ? `build:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.era}:${snap.gold}:${snap.wood}:${snap.towerWoodMult}:${snap.towerGoldMult}:${snap.playerFaction}:${snap.wonderBuilt}`
         : snap.activeMenu.type === 'barricade'
           ? `barricade:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.wood}:${snap.barricadeWoodCost}:${snap.barricadeMaxHp}`
-          : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}`;
+          : snap.activeMenu.type === 'tower'
+            ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}`
+            : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}`;
 
     if (menuSig === lastContextMenuSig) {
       return;
@@ -785,10 +788,94 @@ async function boot(): Promise<void> {
         battleScene.buildBarricade(col, row);
       });
       ctxOptions.appendChild(btn);
+    } else if (snap.activeMenu.type === 'tower') {
+      const m = snap.activeMenu;
+      ctxTitle.textContent = `${m.name.toUpperCase()} LV${m.level} • ATK ${m.atk} • RNG ${m.range}${m.garrisonedUnitName ? ` • 🛡 ${m.garrisonedUnitName.toUpperCase()}` : ''}`;
+
+      // 1. Upgrade Tower button (Lv 1 -> Lv 2 -> Lv 3)
+      const upgBtn = document.createElement('button');
+      upgBtn.type = 'button';
+      upgBtn.className = 'ctx-item wonder-item';
+      upgBtn.disabled = !m.canUpgrade;
+      const bp = TOWER_BLUEPRINTS[m.kind];
+      const nextLv = m.level + 1;
+      upgBtn.innerHTML = `
+        <img class="ctx-icon" src="${bp.iconPath}" alt="Upgrade ${m.name}">
+        <div class="ctx-meta">
+          <span class="ctx-name">${m.level >= 3 ? 'MAX LEVEL (LV3)' : `UPGRADE LV${nextLv}`}</span>
+          <span class="ctx-desc">${m.level >= 3 ? 'Fully fortified' : `+35% ATK • +30 HP${nextLv === 3 ? ' • +1 RNG' : ''}`}</span>
+          <div class="ctx-cost">${
+            m.level >= 3
+              ? '<span class="cost-gold">MAXED</span>'
+              : `<span class="cost-wood">${m.upgradeWoodCost}W</span><span class="cost-gold">${m.upgradeGoldCost}G</span>`
+          }</div>
+        </div>
+      `;
+      upgBtn.addEventListener('click', () => {
+        battleScene.upgradeTower(m.towerId);
+      });
+      ctxOptions.appendChild(upgBtn);
+
+      // 2. Ungarrison button (if a unit is inside)
+      if (m.garrisonedUnitName) {
+        const ungarBtn = document.createElement('button');
+        ungarBtn.type = 'button';
+        ungarBtn.className = 'ctx-item';
+        ungarBtn.disabled = !m.canUngarrison;
+        ungarBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/hoplite.png" alt="Ungarrison">
+          <div class="ctx-meta">
+            <span class="ctx-name">UNGARRISON</span>
+            <span class="ctx-desc">${m.canUngarrison ? `Deploy ${m.garrisonedUnitName} outside` : 'No empty adjacent tile'}</span>
+            <div class="ctx-cost"><span class="cost-wood">🛡 +30% ATK ACTIVE</span></div>
+          </div>
+        `;
+        ungarBtn.addEventListener('click', () => {
+          battleScene.ungarrisonTower(m.towerId);
+        });
+        ctxOptions.appendChild(ungarBtn);
+      }
+
+      // 3. Sell Tower button (60% refund)
+      const sellBtn = document.createElement('button');
+      sellBtn.type = 'button';
+      sellBtn.className = 'ctx-item';
+      sellBtn.innerHTML = `
+        <img class="ctx-icon" src="assets/sprites/relic_chest.png" alt="Sell Tower">
+        <div class="ctx-meta">
+          <span class="ctx-name">SELL TOWER</span>
+          <span class="ctx-desc">Dismantle (60% refund)</span>
+          <div class="ctx-cost"><span class="cost-gold">+${m.sellGoldRefund}G</span><span class="cost-wood">+${m.sellWoodRefund}W</span></div>
+        </div>
+      `;
+      sellBtn.addEventListener('click', () => {
+        battleScene.sellTower(m.towerId);
+      });
+      ctxOptions.appendChild(sellBtn);
     } else if (snap.activeMenu.type === 'recruit') {
       ctxTitle.textContent = snap.hasRecruitSpace
         ? 'RECRUIT AT CITADEL (SPAWNS ADJACENT)'
         : 'CITADEL — NO ADJACENT EMPTY TILE';
+
+      // Ancient Empires Revive Commander option if Commander has fallen
+      if (snap.commanderDead) {
+        const revBtn = document.createElement('button');
+        revBtn.type = 'button';
+        revBtn.className = 'ctx-item wonder-item';
+        revBtn.disabled = !snap.canReviveCommander;
+        revBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/commander.png" alt="Revive Commander">
+          <div class="ctx-meta">
+            <span class="ctx-name">REVIVE COMMANDER</span>
+            <span class="ctx-desc">Restores Commander & Aura</span>
+            <div class="ctx-cost"><span class="cost-gold">${snap.reviveCommanderCost}G</span></div>
+          </div>
+        `;
+        revBtn.addEventListener('click', () => {
+          battleScene.reviveCommander();
+        });
+        ctxOptions.appendChild(revBtn);
+      }
 
       for (const kind of RECRUITABLE_UNIT_ORDER) {
         const bp = PLAYER_UNIT_BLUEPRINTS[kind];
@@ -955,6 +1042,14 @@ async function boot(): Promise<void> {
       btnTrap.classList.toggle('active', snap.trapPlacementMode);
       btnTrap.title = `Place a hidden Spike Trap on an adjacent road tile (${snap.trapWoodCost} Wood)`;
       btnTrap.disabled = !snap.canAffordTrap && !snap.trapPlacementMode;
+    }
+
+    // 0 A.D. Garrison contextual button
+    btnGarrison.classList.toggle('hud-hidden', !snap.showGarrisonBtn);
+    if (snap.showGarrisonBtn) {
+      btnGarrison.textContent = '🛡 GARRISON';
+      btnGarrison.title = `Garrison unit inside ${snap.garrisonTargetLabel} (+30% ATK, +1 extra shot, +10 HP/turn)`;
+      btnGarrison.disabled = false;
     }
 
     // Commander Rally Cry active skill button
@@ -1185,6 +1280,10 @@ async function boot(): Promise<void> {
 
   btnTrap.addEventListener('click', () => {
     battleScene.toggleTrapPlacement();
+  });
+
+  btnGarrison.addEventListener('click', () => {
+    battleScene.garrisonSelectedUnit();
   });
 
   btnRally.addEventListener('click', () => {
