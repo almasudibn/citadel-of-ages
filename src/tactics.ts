@@ -20,6 +20,7 @@ import {
   BarrelData,
   CapturePointData,
   ClassicalDoctrine,
+  EnemyFactionId,
   EnemyFortressData,
   PlayerFactionId,
   RelicData,
@@ -224,7 +225,8 @@ export function computeDamage(
   allUnits?: UnitData[],
   classicalDoctrine?: ClassicalDoctrine | null,
   playerFaction?: PlayerFactionId,
-  weather: WeatherType = 'clear'
+  weather: WeatherType = 'clear',
+  enemyFaction?: EnemyFactionId
 ): DamageResult {
   const raw = getEffectiveAttackPower(attacker, allUnits, weather, defender);
   let extraDefMult = 1;
@@ -255,6 +257,25 @@ export function computeDamage(
       if (classicalDoctrine === 'greek_phalanx') {
         extraDefMult *= 0.7; // +30% Defence (Greek Phalanx doctrine)
         reducedByPhalanx = true;
+      }
+    }
+  } else if (defender.faction === 'enemy' && allUnits && enemyFaction && enemyFaction !== 'raiders') {
+    if (enemyFaction === 'nusantara') {
+      const defTerrain = getTerrainAt(defender.col, defender.row);
+      if (defTerrain === 'forest' || defTerrain === 'bridge') {
+        extraDefMult *= 0.8; // Enemy Nusantara: +20% DEF on Forest & Bridge
+      }
+    } else if (enemyFaction === 'greece') {
+      const hasAdjEnemy = allUnits.some(
+        (o) =>
+          o.hp > 0 &&
+          o.faction === 'enemy' &&
+          o.id !== defender.id &&
+          chebyshev({ col: o.col, row: o.row }, { col: defender.col, row: defender.row }) === 1
+      );
+      if (hasAdjEnemy) {
+        extraDefMult *= 0.8; // Enemy Greece: +20% DEF in formation
+        reducedByGreece = true;
       }
     }
   }

@@ -1389,6 +1389,10 @@ export class BattleScene extends Phaser.Scene {
       enemyFaction: this.enemyFaction,
       gameMode: this.gameMode,
       enemyFortress: this.enemyFortress ? { ...this.enemyFortress } : null,
+      barracks: this.barracks.filter((b) => b.hp > 0).map((b) => ({ ...b })),
+      tombstones: this.tombstones.map((t) => ({ ...t })),
+      brokenBridges: this.brokenBridges.map((bb) => ({ ...bb })),
+      fogOfWar: this.fogOfWar,
       mapId: this.mapId,
       difficulty: this.difficulty,
       endlessMode: this.endlessMode,
@@ -1398,7 +1402,12 @@ export class BattleScene extends Phaser.Scene {
       nextEntityId: this.nextEntityId,
       enemySpeedMultiplier: this.enemySpeedMultiplier,
       units: this.units.filter((u) => u.hp > 0).map((u) => ({ ...u })),
-      towers: this.towers.filter((t) => t.hp > 0).map((t) => ({ ...t })),
+      towers: this.towers
+        .filter((t) => t.hp > 0)
+        .map((t) => ({
+          ...t,
+          garrisonedUnit: t.garrisonedUnit ? { ...t.garrisonedUnit } : null,
+        })),
       barricades: this.barricades.filter((b) => b.hp > 0).map((b) => ({ ...b })),
       barrels: this.barrels.filter((b) => b.hp > 0).map((b) => ({ ...b })),
       wonder: this.wonder && this.wonder.hp > 0 ? { ...this.wonder } : null,
@@ -1446,6 +1455,7 @@ export class BattleScene extends Phaser.Scene {
     this.enemyFaction = save.enemyFaction ?? 'raiders';
     this.gameMode = save.gameMode ?? 'defense';
     this.enemyFortress = save.enemyFortress ? { ...save.enemyFortress } : null;
+    this.fogOfWar = Boolean(save.fogOfWar);
     gameAudio.setActiveFaction(this.playerFaction);
     this.mapId = save.mapId;
     this.difficulty = save.difficulty;
@@ -1473,7 +1483,16 @@ export class BattleScene extends Phaser.Scene {
     this.nextEntityId = Math.max(save.nextEntityId, 100);
     this.enemySpeedMultiplier = save.enemySpeedMultiplier;
     this.units = save.units.map((u) => ({ ...u }));
-    this.towers = save.towers.map((t) => ({ ...t }));
+    this.towers = save.towers.map((t) => ({
+      ...t,
+      garrisonedUnit: t.garrisonedUnit ? { ...t.garrisonedUnit } : null,
+    }));
+    this.barracks = (save.barracks ?? []).map((b) => ({ ...b }));
+    this.tombstones = (save.tombstones ?? []).map((ts) => ({ ...ts }));
+    this.brokenBridges = (save.brokenBridges ?? []).map((bb) => ({ ...bb }));
+    for (const bb of this.brokenBridges) {
+      setMapTerrainAt(bb.col, bb.row, 'water');
+    }
     this.barricades = save.barricades.map((b) => ({ ...b }));
     this.barrels = save.barrels.map((b) => ({ ...b }));
     this.wonder = save.wonder ? { ...save.wonder } : null;
@@ -1542,6 +1561,12 @@ export class BattleScene extends Phaser.Scene {
     }
     if (this.enemyFortress && this.enemyFortress.hp > 0) {
       this.createEnemyFortressVisual(this.enemyFortress);
+    }
+    for (const bk of this.barracks) {
+      this.createBarracksVisual(bk);
+    }
+    for (const ts of this.tombstones) {
+      this.createTombstoneVisual(ts);
     }
     for (const unit of this.units) {
       this.createUnitVisual(unit);
@@ -2644,6 +2669,9 @@ export class BattleScene extends Phaser.Scene {
     const ef = ENEMY_FACTIONS[this.enemyFaction];
     const enemyName =
       this.enemyFaction === 'raiders' ? base.name : `${ef.unitPrefix} ${base.name.replace(/^Raider\s+/i, '')}`;
+    const factionArmourBonus = this.enemyFaction === 'rome' ? 0.15 : 0;
+    const factionMoveBonus =
+      this.enemyFaction === 'persia' && (kind === 'raider_cavalry' || kind === 'enemy_archer') ? 1 : 0;
     const unit: UnitData = {
       id: `unit_${this.nextEntityId++}`,
       kind,
@@ -2654,9 +2682,9 @@ export class BattleScene extends Phaser.Scene {
       hp: scaledMaxHp,
       maxHp: scaledMaxHp,
       atk: scaledAtk,
-      moveRange: base.moveRange,
+      moveRange: base.moveRange + factionMoveBonus,
       attackRange: base.attackRange,
-      armour: base.armour,
+      armour: Math.min(0.65, base.armour + factionArmourBonus),
       citadelDamageMult: base.citadelDamageMult,
       hasMoved: false,
       hasAttacked: false,
@@ -3074,6 +3102,7 @@ export class BattleScene extends Phaser.Scene {
     towers: TileCoord[];
     barracks: Array<{ col: number; row: number; owner: 'player' | 'enemy' }>;
     villages: Array<{ col: number; row: number; owner: string }>;
+    enemyFortress: TileCoord | null;
     camRect: { x: number; y: number; w: number; h: number };
   } {
     const cam = this.cameras.main;
@@ -3101,6 +3130,10 @@ export class BattleScene extends Phaser.Scene {
       towers: this.towers.filter((t) => t.hp > 0).map((t) => ({ col: t.col, row: t.row })),
       barracks: this.barracks.filter((b) => b.hp > 0).map((b) => ({ col: b.col, row: b.row, owner: b.owner })),
       villages: this.capturePoints.map((c) => ({ col: c.col, row: c.row, owner: c.owner })),
+      enemyFortress:
+        this.enemyFortress && this.enemyFortress.hp > 0
+          ? { col: this.enemyFortress.col, row: this.enemyFortress.row }
+          : null,
       camRect: {
         x: Phaser.Math.Clamp(left, 0, 1),
         y: Phaser.Math.Clamp(top, 0, 1),
@@ -5837,6 +5870,24 @@ export class BattleScene extends Phaser.Scene {
           }
           this.wave = this.targetMaxWaves;
           gameEvents.emit('banner', { text: 'ENEMY FORTRESS DESTROYED — CONQUEST VICTORY!', kind: 'era' });
+        } else if (
+          this.enemyFortress.hp <= this.enemyFortress.maxHp * 0.5 &&
+          !this.enemyFortress.lastStandTriggered
+        ) {
+          // Conquest Last Stand: Fortress summons 2 elite guards below 50% HP!
+          this.enemyFortress.lastStandTriggered = true;
+          let spawned = 0;
+          for (let i = 0; i < 2; i++) {
+            const tile = this.findNearestOpenTile(this.enemyFortress.col, this.enemyFortress.row);
+            if (tile) {
+              this.spawnEnemyUnit('armoured_swordsman', tile.col, tile.row, this.wave * 2, 1);
+              spawned += 1;
+            }
+          }
+          if (spawned > 0) {
+            gameAudio.playSfx('boss_horn', 0.85);
+            gameEvents.emit('banner', { text: 'FORTRESS LAST STAND — ROYAL GUARDS DEPLOYED!', kind: 'boss' });
+          }
         }
       } else {
         this.resolveUnitDamage(attacker, target.id);
@@ -6094,7 +6145,8 @@ export class BattleScene extends Phaser.Scene {
       this.units,
       this.classicalDoctrine,
       this.playerFaction,
-      this.weather
+      this.weather,
+      this.enemyFaction
     );
     this.applyDamageToUnit(
       defender,
@@ -6107,6 +6159,20 @@ export class BattleScene extends Phaser.Scene {
       res.reducedByAura,
       res.reducedByPhalanx || res.reducedByGreece
     );
+
+    // Enemy Egypt Faction Passive: Solar Burn (6 DMG for 2 turns)
+    if (
+      attacker.faction === 'enemy' &&
+      this.enemyFaction === 'egypt' &&
+      defender.hp > 0 &&
+      defender.faction === 'player'
+    ) {
+      defender.burnTurns = 2;
+      defender.burnDmg = 6;
+      this.refreshUnitVisual(defender);
+      const pos = this.tileToScreen(defender.col, defender.row);
+      this.spawnFloatingText(pos.x, pos.y - 26, '🔥 SOLAR BURN!', '#fb923c', 120);
+    }
 
     // Fire Arrows passive: Archers inflict Burn (8 DMG/turn for 2 turns)
     if (
@@ -6662,6 +6728,47 @@ export class BattleScene extends Phaser.Scene {
         gameAudio.playSfx('heal', 0.7);
       }
     }
+
+    // 3. Conquest Mode: Enemy War Fortress fires defensive arrows (Range 2, 12 DMG)
+    if (this.enemyFortress && this.enemyFortress.hp > 0) {
+      const fPos = this.enemyFortress;
+      const inRange = this.units
+        .filter(
+          (u) =>
+            u.hp > 0 &&
+            u.faction === 'player' &&
+            manhattan({ col: u.col, row: u.row }, { col: fPos.col, row: fPos.row }) <= 2
+        )
+        .sort((a, b) => a.hp - b.hp);
+      if (inRange.length > 0) {
+        const target = inRange[0];
+        const from = this.tileToScreen(fPos.col, fPos.row);
+        const to = this.tileToScreen(target.col, target.row);
+        gameAudio.playSfx('arrow_shot', 0.85);
+        this.launchProjectile(from.x, from.y - 12, to.x, to.y - 4, 'arrow', () => {
+          if (target.hp > 0) {
+            this.applyDamageToUnit(target, 12, false, false, false, false);
+          }
+        });
+      }
+    }
+  }
+
+  public callNextWaveEarly(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (!this.endlessMode && this.wave >= this.targetMaxWaves) return false;
+    const living = this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length;
+    if (living > 2) return false;
+    this.gold += 15;
+    const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
+    gameAudio.playSfx('gold_pickup', 0.9);
+    gameHaptics.medium();
+    this.spawnFloatingText(cPos.x, cPos.y - 48, '+15G EARLY WAVE BONUS!', '#fde047');
+    this.spawnNextWave(false);
+    this.saveBattleState();
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
   }
 
   private beginEnemyTurn(): void {
@@ -7621,6 +7728,12 @@ export class BattleScene extends Phaser.Scene {
       enemyFortressHp: this.enemyFortress ? this.enemyFortress.hp : 0,
       enemyFortressMaxHp: this.enemyFortress ? this.enemyFortress.maxHp : 0,
       livingEnemiesCount: this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length,
+      canCallNextWave:
+        this.screenState === 'playing' &&
+        this.phase === 'player' &&
+        !this.busyAnimating &&
+        (this.endlessMode || this.wave < this.targetMaxWaves) &&
+        this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length <= 2,
       mapId: this.mapId,
       difficulty: this.difficulty,
       nextWaveIn,

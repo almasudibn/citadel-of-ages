@@ -13,10 +13,12 @@ import {
 } from './mapData';
 import {
   AncientRuinData,
+  BarracksData,
   BarricadeData,
   BarrelData,
   BattleSaveData,
   BonusCardId,
+  BrokenBridgeData,
   CaptureOwner,
   CapturePointData,
   ClassicalDoctrine,
@@ -33,8 +35,10 @@ import {
   RelicData,
   SaveSlotSummary,
   SpikeTrapData,
+  TombstoneData,
   TowerData,
   TowerKind,
+  TowerTargetPriority,
   UnitData,
   WeatherType,
   WonderData,
@@ -174,6 +178,13 @@ function sanitizeTower(raw: unknown): TowerData | null {
   if (typeof t.maxHp !== 'number' || !Number.isFinite(t.maxHp) || t.maxHp <= 0) return null;
   const bp = TOWER_BLUEPRINTS[t.kind as TowerKind];
 
+  const lv = t.level === 2 || t.level === 3 ? t.level : 1;
+  const prio: TowerTargetPriority =
+    t.targetPriority === 'lowest_hp' || t.targetPriority === 'boss_siege'
+      ? t.targetPriority
+      : 'closest';
+  const garrisonedUnit = t.garrisonedUnit ? sanitizeUnit(t.garrisonedUnit) : null;
+
   return {
     id: t.id,
     kind: t.kind as TowerKind,
@@ -186,6 +197,11 @@ function sanitizeTower(raw: unknown): TowerData | null {
     range: typeof t.range === 'number' && Number.isFinite(t.range) ? Math.max(1, Math.round(t.range)) : bp.range,
     splash: Boolean(t.splash),
     upgraded: Boolean(t.upgraded),
+    level: lv,
+    investedGold: typeof t.investedGold === 'number' && Number.isFinite(t.investedGold) ? Math.max(0, Math.round(t.investedGold)) : bp.goldCost,
+    investedWood: typeof t.investedWood === 'number' && Number.isFinite(t.investedWood) ? Math.max(0, Math.round(t.investedWood)) : bp.woodCost,
+    garrisonedUnit,
+    targetPriority: prio,
   };
 }
 
@@ -285,7 +301,43 @@ function sanitizeCapturePoint(raw: unknown): CapturePointData | null {
     row: cp.row as number,
     name: typeof cp.name === 'string' && cp.name ? cp.name : 'Village',
     owner,
+    resourceKind: cp.resourceKind === 'wood' ? 'wood' : 'gold',
   };
+}
+
+function sanitizeBarracks(raw: unknown): BarracksData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const b = raw as Record<string, unknown>;
+  if (typeof b.id !== 'string' || !b.id) return null;
+  if (!isValidCoord(b.col, b.row)) return null;
+  if (typeof b.hp !== 'number' || !Number.isFinite(b.hp) || b.hp <= 0) return null;
+  if (typeof b.maxHp !== 'number' || !Number.isFinite(b.maxHp) || b.maxHp <= 0) return null;
+  return {
+    id: b.id,
+    col: b.col as number,
+    row: b.row as number,
+    hp: Math.min(b.maxHp, Math.max(1, Math.round(b.hp))),
+    maxHp: Math.max(1, Math.round(b.maxHp)),
+    owner: b.owner === 'enemy' ? 'enemy' : 'player',
+    name: typeof b.name === 'string' && b.name ? b.name : 'Forward Barracks',
+  };
+}
+
+function sanitizeTombstone(raw: unknown): TombstoneData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const t = raw as Record<string, unknown>;
+  if (typeof t.id !== 'string' || !t.id) return null;
+  if (!isValidCoord(t.col, t.row)) return null;
+  const turnsLeft = typeof t.turnsLeft === 'number' && Number.isFinite(t.turnsLeft) ? Math.max(1, Math.floor(t.turnsLeft)) : 1;
+  return { id: t.id, col: t.col as number, row: t.row as number, turnsLeft };
+}
+
+function sanitizeBrokenBridge(raw: unknown): BrokenBridgeData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const bb = raw as Record<string, unknown>;
+  if (!isValidCoord(bb.col, bb.row)) return null;
+  const turnsLeft = typeof bb.turnsLeft === 'number' && Number.isFinite(bb.turnsLeft) ? Math.max(1, Math.floor(bb.turnsLeft)) : 1;
+  return { col: bb.col as number, row: bb.row as number, turnsLeft };
 }
 
 function sanitizeAncientRuin(raw: unknown): AncientRuinData | null {
@@ -389,9 +441,19 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
         hp: Math.min(ef.maxHp, Math.max(1, Math.round(ef.hp))),
         maxHp: Math.max(1, Math.round(ef.maxHp)),
         name: typeof ef.name === 'string' && ef.name ? ef.name : 'Enemy War Fortress',
+        lastStandTriggered: Boolean(ef.lastStandTriggered),
       };
     }
   }
+  const barracks = Array.isArray(d.barracks)
+    ? d.barracks.map(sanitizeBarracks).filter((b): b is BarracksData => b !== null)
+    : undefined;
+  const tombstones = Array.isArray(d.tombstones)
+    ? d.tombstones.map(sanitizeTombstone).filter((t): t is TombstoneData => t !== null)
+    : [];
+  const brokenBridges = Array.isArray(d.brokenBridges)
+    ? d.brokenBridges.map(sanitizeBrokenBridge).filter((bb): bb is BrokenBridgeData => bb !== null)
+    : [];
 
   return {
     version: SAVE_SCHEMA_VERSION,
@@ -410,6 +472,10 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
     enemyFaction,
     gameMode,
     enemyFortress,
+    barracks,
+    tombstones,
+    brokenBridges,
+    fogOfWar: Boolean(d.fogOfWar),
     mapId: isValidMapId(d.mapId) ? d.mapId : 'river_crossing',
     difficulty: isValidDifficulty(d.difficulty) ? d.difficulty : 'standard',
     endlessMode,

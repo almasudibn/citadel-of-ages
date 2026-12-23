@@ -269,6 +269,7 @@ export interface EnemyFortressData {
   maxHp: number;
   name?: string;
   faction?: EnemyFactionId;
+  lastStandTriggered?: boolean;
 }
 
 export interface SaveSlotSummary {
@@ -416,6 +417,10 @@ export interface BattleSaveData {
   villagesCaptured?: number;
   saveSlotId?: string;
   enemyFortress?: EnemyFortressData | null;
+  barracks?: BarracksData[];
+  tombstones?: TombstoneData[];
+  brokenBridges?: BrokenBridgeData[];
+  fogOfWar?: boolean;
   commanderDeaths?: number;
   commanderLastLevel?: number;
   commanderLastXp?: number;
@@ -504,6 +509,7 @@ export interface HudSnapshot {
   enemyFortressHp: number;
   enemyFortressMaxHp: number;
   livingEnemiesCount: number;
+  canCallNextWave: boolean;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

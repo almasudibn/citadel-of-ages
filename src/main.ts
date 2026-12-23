@@ -165,6 +165,8 @@ async function boot(): Promise<void> {
   const hudWeatherText = $('hud-weather-text');
   const hudHp = $('hud-hp');
   const hudHpBar = $('hud-hp-bar');
+  const hudFortressStat = $('hud-fortress-stat');
+  const hudFortressHp = $('hud-fortress-hp');
   const hudGold = $('hud-gold');
   const hudWood = $('hud-wood');
   const hudEra = $('hud-era');
@@ -231,6 +233,7 @@ async function boot(): Promise<void> {
   const btnRaise = $('btn-raise') as HTMLButtonElement;
   const btnGarrison = $('btn-garrison') as HTMLButtonElement;
   const btnRally = $('btn-rally') as HTMLButtonElement;
+  const btnCallWave = $('btn-call-wave') as HTMLButtonElement;
   const btnPauseMenu = $('btn-pause-menu') as HTMLButtonElement;
   const pauseOverlay = $('pause-overlay');
   const btnPauseResume = $('btn-pause-resume') as HTMLButtonElement;
@@ -1315,6 +1318,11 @@ async function boot(): Promise<void> {
     hudHp.textContent = isCompactHud
       ? `${snap.citadelHp}`
       : `${snap.citadelHp}/${snap.citadelMaxHp}`;
+    const showFort = snap.gameMode === 'conquest' && snap.enemyFortressMaxHp > 0;
+    hudFortressStat.classList.toggle('hud-hidden', !showFort);
+    if (showFort) {
+      hudFortressHp.textContent = `${snap.enemyFortressHp}`;
+    }
     const hpPct = Math.max(0, Math.min(100, (snap.citadelHp / snap.citadelMaxHp) * 100));
     hudHpBar.style.width = `${hpPct}%`;
     hudHpBar.style.backgroundColor = hpPct > 35 ? '#4caf50' : '#e53935';
@@ -1397,6 +1405,9 @@ async function boot(): Promise<void> {
           : snap.commanderSkillDesc;
       btnRally.disabled = !snap.canUseRally;
     }
+
+    // Early Next Wave (+15G Bonus) button
+    btnCallWave.classList.toggle('hud-hidden', !snap.canCallNextWave);
 
     // Top HUD Advance Era button
     if (snap.nextEra) {
@@ -1847,6 +1858,16 @@ async function boot(): Promise<void> {
     for (const u of snap.playerUnits) {
       minimapCtx.fillRect(u.col * cellW, u.row * cellH, Math.max(3, cellW), Math.max(3, cellH));
     }
+    // Enemy Fortress (Conquest Mode)
+    if (snap.enemyFortress) {
+      minimapCtx.fillStyle = '#ef4444';
+      minimapCtx.fillRect(
+        snap.enemyFortress.col * cellW - 1,
+        snap.enemyFortress.row * cellH - 1,
+        Math.max(6, cellW + 2),
+        Math.max(6, cellH + 2)
+      );
+    }
     // Enemy Units
     minimapCtx.fillStyle = '#f87171';
     for (const e of snap.enemyUnits) {
@@ -1895,6 +1916,10 @@ async function boot(): Promise<void> {
 
   // Smart Android Hardware/Gesture Back Button via @capacitor/app
   void CapApp.addListener('backButton', () => {
+    if (!savesOverlay.classList.contains('hud-hidden')) {
+      savesOverlay.classList.add('hud-hidden');
+      return;
+    }
     if (!codexOverlay.classList.contains('hud-hidden')) {
       codexOverlay.classList.add('hud-hidden');
       return;
@@ -1928,6 +1953,10 @@ async function boot(): Promise<void> {
 
   btnRally.addEventListener('click', () => {
     battleScene.activateRallyCry();
+  });
+
+  btnCallWave.addEventListener('click', () => {
+    battleScene.callNextWaveEarly();
   });
 
   btnRuinOk.addEventListener('click', () => {
