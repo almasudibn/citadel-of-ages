@@ -22,6 +22,8 @@ import {
   WAVE_DURATION_OPTIONS,
   WONDER_HEAL_AMOUNT,
   WONDER_MAX_HP,
+  getFactionUnitName,
+  getFactionUnitTextureKey,
   isEraAtLeast,
 } from './mapData';
 import {
@@ -242,6 +244,8 @@ async function boot(): Promise<void> {
   const btnPauseRestart = $('btn-pause-restart') as HTMLButtonElement;
   const btnPauseMenuHome = $('btn-pause-menu-home') as HTMLButtonElement;
   const btnFogToggle = $('btn-fog-toggle') as HTMLButtonElement;
+  const btnQuickBattle = $('btn-quick-battle') as HTMLButtonElement;
+  const btnEndlessStart = $('btn-endless-start') as HTMLButtonElement;
   const btnOpenSkirmish = $('btn-open-skirmish') as HTMLButtonElement;
   const skirmishOverlay = $('skirmish-overlay');
   const btnSkirmishBack = $('btn-skirmish-back') as HTMLButtonElement;
@@ -874,14 +878,14 @@ async function boot(): Promise<void> {
 
     const menuSig =
       snap.activeMenu.type === 'build'
-        ? `build:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.era}:${snap.gold}:${snap.wood}:${snap.towerWoodMult}:${snap.towerGoldMult}:${snap.playerFaction}:${snap.wonderBuilt}`
+        ? `build:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.era}:${snap.gold}:${snap.wood}:${snap.towerWoodMult}:${snap.towerGoldMult}:${snap.playerFaction}:${snap.wonderBuilt}:${snap.towerCount}/${snap.towerCap}`
         : snap.activeMenu.type === 'barricade'
           ? `barricade:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.wood}:${snap.barricadeWoodCost}:${snap.barricadeMaxHp}`
           : snap.activeMenu.type === 'barricade_upgrade'
             ? `barricade_up:${snap.activeMenu.barricadeId}:${snap.activeMenu.level}:${snap.gold}:${snap.wood}`
             : snap.activeMenu.type === 'tower'
             ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}:${snap.activeMenu.targetPriority}`
-            : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}:${snap.popUsed}/${snap.popCap}`;
+            : `recruit:${snap.era}:${snap.gold}:${snap.wood}:${snap.citadelHp}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}:${snap.popUsed}/${snap.popCap}`;
 
     if (menuSig === lastContextMenuSig) {
       return;
@@ -902,7 +906,10 @@ async function boot(): Promise<void> {
       if (snap.playerFaction === 'rome') discountNotes.push('ROME +25% HP/-15%W');
       if (snap.towerGoldMult < 1) discountNotes.push('-20% COST');
       const discountSuffix = discountNotes.length > 0 ? ` • ${discountNotes.join(' • ')}` : '';
-      ctxTitle.textContent = `BUILD STRUCTURE — ${terrainLabel.toUpperCase()}${hasHillBonus ? ' (+1 RNG)' : ''}${discountSuffix}`;
+      const towerFull = snap.towerCount >= snap.towerCap;
+      ctxTitle.textContent = towerFull
+        ? `TOWER CAP REACHED (${snap.towerCount}/${snap.towerCap}) — ADVANCE ERA!`
+        : `BUILD (${snap.towerCount}/${snap.towerCap}) — ${terrainLabel.toUpperCase()}${hasHillBonus ? ' (+1 RNG)' : ''}${discountSuffix}`;
 
       const showWonderOption = snap.era === 'iron' && !snap.wonderBuilt;
       if (showWonderOption) {
@@ -920,7 +927,7 @@ async function boot(): Promise<void> {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'ctx-item';
-        btn.disabled = !unlocked || !canAfford;
+        btn.disabled = !unlocked || !canAfford || towerFull;
 
         const costHtml = unlocked
           ? `<span class="cost-wood">${woodCost}W</span><span class="cost-gold">${goldCost}G</span>`
@@ -1187,16 +1194,11 @@ async function boot(): Promise<void> {
         const costHtml = unlocked
           ? `<span class="cost-gold">${effectiveCost} GOLD</span>`
           : `<span class="cost-lock">${ERA_CONFIG[effectiveMinEra].label}</span>`;
-        const facCfg = PLAYER_FACTIONS[snap.playerFaction];
-        const unitLabel =
-          kind === 'mobile_catapult'
-            ? facCfg.mobileCatapultName
-            : kind === 'sky_guardian'
-              ? facCfg.skyGuardianName
-              : bp.name;
+        const unitLabel = getFactionUnitName(kind, snap.playerFaction);
+        const texKey = getFactionUnitTextureKey(kind, snap.playerFaction);
 
         btn.innerHTML = `
-          <img class="ctx-icon" src="${bp.iconPath}" alt="${unitLabel}">
+          <img class="ctx-icon" src="assets/sprites/${texKey}.png" alt="${unitLabel}">
           <div class="ctx-meta">
             <span class="ctx-name">${unitLabel}</span>
             <span class="ctx-desc">${desc}</span>
@@ -1208,6 +1210,45 @@ async function boot(): Promise<void> {
           battleScene.recruitUnit(kind);
         });
         ctxOptions.appendChild(btn);
+      }
+
+      // 0 A.D. Citadel Market (Late-game Wood Sink!)
+      if (!snap.activeMenu.origin) {
+        const mktBtn = document.createElement('button');
+        mktBtn.type = 'button';
+        mktBtn.className = 'ctx-item';
+        mktBtn.disabled = snap.wood < 40;
+        mktBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/village_mine.png" alt="Market">
+          <div class="ctx-meta">
+            <span class="ctx-name">MARKET TRADE</span>
+            <span class="ctx-desc">Sell 40 Wood for +30 Gold</span>
+            <div class="ctx-cost"><span class="cost-wood">40W</span><span class="cost-gold">→ +30G</span></div>
+          </div>
+        `;
+        mktBtn.addEventListener('click', () => {
+          battleScene.tradeWoodForGold();
+        });
+        ctxOptions.appendChild(mktBtn);
+
+        if (snap.citadelHp < snap.citadelMaxHp) {
+          const fortBtn = document.createElement('button');
+          fortBtn.type = 'button';
+          fortBtn.className = 'ctx-item';
+          fortBtn.disabled = snap.wood < 45;
+          fortBtn.innerHTML = `
+            <img class="ctx-icon" src="assets/sprites/citadel.png" alt="Fortify">
+            <div class="ctx-meta">
+              <span class="ctx-name">FORTIFY CITADEL</span>
+              <span class="ctx-desc">Restore +25 Citadel HP</span>
+              <div class="ctx-cost"><span class="cost-wood">45W</span></div>
+            </div>
+          `;
+          fortBtn.addEventListener('click', () => {
+            battleScene.fortifyCitadelWithWood();
+          });
+          ctxOptions.appendChild(fortBtn);
+        }
       }
     }
   }
@@ -1573,6 +1614,18 @@ async function boot(): Promise<void> {
   );
 
   // Wire up controls
+  btnQuickBattle.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    battleScene.startNewGame();
+  });
+
+  btnEndlessStart.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    battleScene.startEndlessBattle();
+  });
+
   btnOpenSkirmish.addEventListener('click', () => {
     gameAudio.unlockAudio();
     gameAudio.playSfx('select', 0.85);

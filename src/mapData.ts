@@ -1643,7 +1643,98 @@ export interface WaveSpawnSpec {
   atkBonus: number;
 }
 
-export function getWaveSpecs(waveNum: number): WaveSpawnSpec[] {
+export function getFactionUnitTextureKey(
+  kind: PlayerUnitKind,
+  faction: PlayerFactionId
+): string {
+  if (kind === 'commander') return PLAYER_FACTIONS[faction].commanderTextureKey;
+  if (
+    kind === 'hoplite' ||
+    kind === 'archer' ||
+    kind === 'cavalry' ||
+    kind === 'priestess' ||
+    kind === 'war_elephant' ||
+    kind === 'sky_guardian'
+  ) {
+    return `${kind}_${faction}`;
+  }
+  return PLAYER_UNIT_BLUEPRINTS[kind].textureKey;
+}
+
+export function getFactionUnitName(kind: PlayerUnitKind, faction: PlayerFactionId): string {
+  const fac = PLAYER_FACTIONS[faction];
+  if (kind === 'commander') return fac.commanderName;
+  if (kind === 'mobile_catapult') return fac.mobileCatapultName;
+  if (kind === 'sky_guardian') return fac.skyGuardianName;
+  const table: Partial<Record<PlayerUnitKind, Record<PlayerFactionId, string>>> = {
+    hoplite: {
+      rome: 'Legionary',
+      greece: 'Spartan Hoplite',
+      persia: 'Immortal Guard',
+      egypt: 'Medjay Guard',
+      nusantara: 'Bhayangkara',
+    },
+    archer: {
+      rome: 'Sagittarius',
+      greece: 'Cretan Archer',
+      persia: 'Persian Bowman',
+      egypt: 'Nile Archer',
+      nusantara: 'Pemanah Wilwatikta',
+    },
+    cavalry: {
+      rome: 'Equites',
+      greece: 'Companion Cav',
+      persia: 'Cataphract',
+      egypt: 'Desert Chariot',
+      nusantara: 'Kavaleri Tumapel',
+    },
+    priestess: {
+      rome: 'Vestal Priestess',
+      greece: 'Oracle of Delphi',
+      persia: 'Magi Healer',
+      egypt: 'Isis Priestess',
+      nusantara: 'Empu Penyembuh',
+    },
+    war_elephant: {
+      rome: 'Imperial Elephant',
+      greece: 'Epirus Elephant',
+      persia: 'Royal Elephant',
+      egypt: 'Nubian Elephant',
+      nusantara: 'Gajah Perang',
+    },
+  };
+  return table[kind]?.[faction] ?? PLAYER_UNIT_BLUEPRINTS[kind].name;
+}
+
+export function getEnemyFactionTextureKey(
+  kind: EnemyUnitKind,
+  enemyFaction: EnemyFactionId
+): string {
+  if (enemyFaction === 'raiders') return ENEMY_BASE_STATS[kind].textureKey;
+  if (kind === 'raider_warlord' || kind === 'siege_warlord') {
+    return PLAYER_FACTIONS[enemyFaction].commanderTextureKey;
+  }
+  if (kind === 'raider' || kind === 'armoured_swordsman') return `hoplite_${enemyFaction}`;
+  if (kind === 'enemy_archer') return `archer_${enemyFaction}`;
+  if (kind === 'raider_cavalry') return `cavalry_${enemyFaction}`;
+  if (kind === 'enemy_shaman') return `priestess_${enemyFaction}`;
+  if (kind === 'sky_raider') return `sky_guardian_${enemyFaction}`;
+  if (kind === 'battering_ram' && (enemyFaction === 'nusantara' || enemyFaction === 'persia')) {
+    return `war_elephant_${enemyFaction}`;
+  }
+  return ENEMY_BASE_STATS[kind].textureKey;
+}
+
+export function getTowerCapForEra(era: EraId): number {
+  if (era === 'iron') return 10;
+  if (era === 'classical') return 7;
+  return 4;
+}
+
+export function getWaveSpecs(
+  waveNum: number,
+  enemyFaction: EnemyFactionId = 'raiders'
+): WaveSpawnSpec[] {
   const specs: WaveSpawnSpec[] = [];
   const baseHpScale = Math.floor((waveNum - 1) * 2);
   const baseAtkScale = Math.floor((waveNum - 1) / 3);
@@ -1720,13 +1811,25 @@ export function getWaveSpecs(waveNum: number): WaveSpawnSpec[] {
     return specs;
   }
 
-  // Standard waves (1..9) mixing in Enemy Archers (W3+), Raider Cavalry & Sky Raiders (W4+), and Enemy Shamans (W6+)
-  const ramCount = waveNum >= 9 ? 2 : waveNum >= 7 ? 1 : 0;
-  const shamanCount = waveNum >= 6 ? 1 : 0;
-  const skyCount = waveNum === 4 || waveNum === 7 || waveNum === 9 ? 1 : 0;
-  const cavCount = waveNum >= 8 ? 2 : waveNum >= 4 ? 1 : 0;
-  const archerCount = waveNum >= 6 ? 1 : waveNum >= 3 ? 1 : 0;
-  const swordsmanCount = waveNum >= 8 ? 1 : waveNum >= 4 ? 1 : 0;
+  // Standard waves (1..9) tailored by Enemy Faction identity!
+  const ramCount = waveNum >= 9 ? 2 : waveNum >= 7 ? 1 : enemyFaction === 'nusantara' && waveNum >= 6 ? 1 : 0;
+  const shamanCount = waveNum >= 6 ? 1 : enemyFaction === 'egypt' && waveNum >= 4 ? 1 : 0;
+  const skyCount =
+    waveNum === 4 || waveNum === 7 || waveNum === 9 || (enemyFaction === 'nusantara' && waveNum === 6)
+      ? 1
+      : 0;
+  const cavCount =
+    enemyFaction === 'persia'
+      ? waveNum >= 3 ? 2 : 1
+      : waveNum >= 8 ? 2 : waveNum >= 4 ? 1 : 0;
+  const archerCount =
+    enemyFaction === 'egypt' || enemyFaction === 'persia'
+      ? waveNum >= 3 ? 2 : 1
+      : waveNum >= 6 ? 1 : waveNum >= 3 ? 1 : 0;
+  const swordsmanCount =
+    enemyFaction === 'rome' || enemyFaction === 'greece'
+      ? waveNum >= 3 ? 2 : 1
+      : waveNum >= 8 ? 1 : waveNum >= 4 ? 1 : 0;
   const totalCount = Math.min(2 + Math.floor((waveNum + 1) / 2), 6);
   const used = ramCount + shamanCount + skyCount + cavCount + archerCount + swordsmanCount;
   const raiderCount = Math.max(waveNum <= 2 ? totalCount : 0, totalCount - used);

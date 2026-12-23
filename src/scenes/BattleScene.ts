@@ -44,6 +44,7 @@ import {
   MULTI_KILL_BONUS_3,
   MULTI_KILL_BONUS_4,
   PLAYER_FACTIONS,
+  PLAYER_FACTION_ORDER,
   PLAYER_UNIT_BLUEPRINTS,
   PRIESTESS_HEAL_AMOUNT,
   RALLY_CRY_COOLDOWN,
@@ -95,9 +96,13 @@ import {
   getActiveSpawnTiles,
   getBiomeWeatherLabel,
   getEmpireRank,
+  getEnemyFactionTextureKey,
   getEraAdvanceCosts,
+  getFactionUnitName,
+  getFactionUnitTextureKey,
   getResourceTileAt,
   getTerrainAt,
+  getTowerCapForEra,
   getWavePreviewInfo,
   getWaveSpecs,
   isEraAtLeast,
@@ -342,6 +347,7 @@ export class BattleScene extends Phaser.Scene {
   private tombstones: TombstoneData[] = [];
   private tombstoneVisuals = new Map<string, { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image }>();
   private brokenBridges: BrokenBridgeData[] = [];
+  private bridgeCooldowns = new Map<string, number>();
   private barracks: BarracksData[] = [];
   private barracksVisuals = new Map<string, { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; tag: Phaser.GameObjects.Text }>();
   private inspectedEnemyId: string | null = null;
@@ -545,6 +551,12 @@ export class BattleScene extends Phaser.Scene {
     this.load.image('mobile_catapult', 'assets/sprites/mobile_catapult.png');
     this.load.image('stone_gate', 'assets/sprites/stone_gate.png');
     this.load.image('enemy_fortress', 'assets/sprites/enemy_fortress.png');
+    const facUnitKinds = ['hoplite', 'archer', 'cavalry', 'priestess', 'war_elephant', 'sky_guardian'];
+    for (const fid of PLAYER_FACTION_ORDER) {
+      for (const uk of facUnitKinds) {
+        this.load.image(`${uk}_${fid}`, `assets/sprites/${uk}_${fid}.png`);
+      }
+    }
   }
 
   public init(): void {
@@ -1135,6 +1147,20 @@ export class BattleScene extends Phaser.Scene {
     return true;
   }
 
+  public startEndlessBattle(): void {
+    gameAudio.unlockAudio();
+    gameAudio.setActiveFaction(this.playerFaction);
+    this.activeSaveSlotId = `slot_${Date.now()}`;
+    this.campaignStage = null;
+    this.gameMode = 'defense';
+    this.targetMaxWaves = this.waveCount;
+    setActiveMap(this.mapId);
+    this.rebuildMapVisuals();
+    this.endlessMode = true;
+    this.resetMatch(true);
+    gameEvents.emit('banner', { text: 'ENDLESS BATTLE ∞ — SURVIVE AS LONG AS YOU CAN!', kind: 'era' });
+  }
+
   public restartGame(): void {
     gameAudio.unlockAudio();
     if (this.campaignStage !== null) {
@@ -1144,11 +1170,13 @@ export class BattleScene extends Phaser.Scene {
         this.targetMaxWaves = cfg.waves;
       }
     } else {
-      this.targetMaxWaves = MAX_WAVES;
+      this.targetMaxWaves = this.waveCount;
     }
     setActiveMap(this.mapId);
     this.rebuildMapVisuals();
-    this.endlessMode = false;
+    if (this.campaignStage !== null) {
+      this.endlessMode = false;
+    }
     clearBattleSave();
     this.resetMatch(true);
   }
@@ -1313,7 +1341,7 @@ export class BattleScene extends Phaser.Scene {
         return true;
       }
       return (
-        getAttackTargets(u, this.units, this.barrels, this.weather).length > 0 ||
+        getAttackTargets(u, this.units, this.barrels, this.weather, this.enemyFortress).length > 0 ||
         this.getRepairTargetForUnit(u) !== null
       );
     });
@@ -2510,14 +2538,13 @@ export class BattleScene extends Phaser.Scene {
 
     const texKey =
       unit.faction === 'player'
-        ? isCommander
-          ? fac.commanderTextureKey
-          : PLAYER_UNIT_BLUEPRINTS[unit.kind as PlayerUnitKind].textureKey
-        : ENEMY_BASE_STATS[unit.kind as EnemyUnitKind].textureKey;
+        ? getFactionUnitTextureKey(unit.kind as PlayerUnitKind, this.playerFaction)
+        : getEnemyFactionTextureKey(unit.kind as EnemyUnitKind, this.enemyFaction);
 
     const sprite = this.add.image(0, 0, texKey).setOrigin(0.5, 0.62);
-    if (unit.faction === 'player' && !isCommander && fac.unitTint !== 0xffffff) {
-      sprite.setTint(fac.unitTint);
+    if (unit.faction === 'enemy' && this.enemyFaction !== 'raiders') {
+      // Face enemy civilization units left/south toward the player
+      sprite.setFlipX(true);
     }
 
     const hpBg = this.add.rectangle(0, -24, 34, 6, 0x1a1410).setOrigin(0.5);
@@ -2604,14 +2631,7 @@ export class BattleScene extends Phaser.Scene {
     const persiaMoveBonus =
       this.playerFaction === 'persia' && (kind === 'archer' || kind === 'cavalry') ? 1 : 0;
 
-    const fac = PLAYER_FACTIONS[this.playerFaction];
-    const unitName = isCommander
-      ? fac.commanderName
-      : kind === 'mobile_catapult'
-        ? fac.mobileCatapultName
-        : kind === 'sky_guardian'
-          ? fac.skyGuardianName
-          : bp.name;
+    const unitName = getFactionUnitName(kind, this.playerFaction);
 
     const unit: UnitData = {
       id: `unit_${this.nextEntityId++}`,
@@ -2669,7 +2689,11 @@ export class BattleScene extends Phaser.Scene {
     const scaledAtk = Math.max(1, Math.round((base.atk + atkBonus) * diff.atkMult));
     const ef = ENEMY_FACTIONS[this.enemyFaction];
     const enemyName =
-      this.enemyFaction === 'raiders' ? base.name : `${ef.unitPrefix} ${base.name.replace(/^Raider\s+/i, '')}`;
+      this.enemyFaction === 'raiders'
+        ? base.name
+        : base.isBoss
+          ? PLAYER_FACTIONS[this.enemyFaction].commanderName
+          : `${ef.unitPrefix} ${base.name.replace(/^Raider\s+/i, '')}`;
     const factionArmourBonus = this.enemyFaction === 'rome' ? 0.15 : 0;
     const factionMoveBonus =
       this.enemyFaction === 'persia' && (kind === 'raider_cavalry' || kind === 'enemy_archer') ? 1 : 0;
@@ -4608,6 +4632,13 @@ export class BattleScene extends Phaser.Scene {
 
   public buildTower(kind: TowerKind, col: number, row: number): boolean {
     if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    const activeTowers = this.towers.filter((t) => t.hp > 0).length;
+    const cap = getTowerCapForEra(this.era);
+    if (activeTowers >= cap) {
+      const pos = this.tileToScreen(col, row);
+      this.spawnFloatingText(pos.x, pos.y - 24, `TOWER CAP (${activeTowers}/${cap})!`, '#fca5a5');
+      return false;
+    }
     const bp = TOWER_BLUEPRINTS[kind];
     if (!isEraAtLeast(this.era, bp.minEra)) return false;
     const { woodCost, goldCost } = this.getTowerCosts(kind);
@@ -4901,6 +4932,12 @@ export class BattleScene extends Phaser.Scene {
   public sabotageAdjacentBridge(): boolean {
     const bridge = this.getAdjacentBridgeForSelected();
     if (!bridge || this.wood < SABOTAGE_WOOD_COST || !this.selectedUnitId) return false;
+    const key = coordKey(bridge.col, bridge.row);
+    if ((this.bridgeCooldowns.get(key) ?? 0) > 0) {
+      const pos = this.tileToScreen(bridge.col, bridge.row);
+      this.spawnFloatingText(pos.x, pos.y - 24, 'REINFORCED BRIDGE!', '#fca5a5');
+      return false;
+    }
     const sapper = this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0);
     if (!sapper) return false;
 
@@ -4911,6 +4948,7 @@ export class BattleScene extends Phaser.Scene {
 
     setMapTerrainAt(bridge.col, bridge.row, 'water');
     this.brokenBridges.push({ col: bridge.col, row: bridge.row, turnsLeft: SABOTAGE_TURNS });
+    this.bridgeCooldowns.set(key, SABOTAGE_TURNS + 4);
     const img = this.tileBaseImages[bridge.row]?.[bridge.col];
     if (img) img.setTexture('tile_water');
 
@@ -5804,8 +5842,37 @@ export class BattleScene extends Phaser.Scene {
     const pos = this.tileToScreen(col, row);
     gameAudio.playSfx('trap_snap');
     this.spawnBurst(pos.x, pos.y, 0xf59e0b, 14);
-    this.spawnFloatingText(pos.x, pos.y - 26, `SPIKE TRAP! -${trap.damage}`, '#fb923c');
+    enemy.slowTurns = 1;
+    this.spawnFloatingText(pos.x, pos.y - 26, `SPIKE TRAP! -${trap.damage} SLOW`, '#fb923c');
     this.applyDamageToUnit(enemy, trap.damage, true, false, false, false);
+    return true;
+  }
+
+  public tradeWoodForGold(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.wood < 40) return false;
+    this.wood -= 40;
+    this.gold += 30;
+    const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
+    gameAudio.playSfx('gold_pickup');
+    this.spawnFloatingText(cPos.x, cPos.y - 36, 'MARKET: -40W → +30G!', '#fde047');
+    this.saveBattleState();
+    this.emitHud();
+    return true;
+  }
+
+  public fortifyCitadelWithWood(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.wood < 45 || this.citadelHp >= this.citadelMaxHp) return false;
+    this.wood -= 45;
+    const healed = Math.min(25, this.citadelMaxHp - this.citadelHp);
+    this.citadelHp += healed;
+    this.updateCitadelHpBar();
+    const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
+    gameAudio.playSfx('tower_build');
+    this.spawnFloatingText(cPos.x, cPos.y - 36, `CITADEL +${healed} HP!`, '#4ade80');
+    this.saveBattleState();
+    this.emitHud();
     return true;
   }
 
@@ -6218,6 +6285,17 @@ export class BattleScene extends Phaser.Scene {
       const dPos = this.tileToScreen(defender.col, defender.row);
       const tag = isAntiAir ? 'ANTI-AIR +40%!' : isCharge ? 'CHARGE +35%!' : 'FLANK +25%!';
       this.spawnFloatingText(dPos.x, dPos.y - 34, tag, '#fde047', 60);
+    }
+
+    // War Elephant & Mobile Catapult inflict Armour Break (-15% Armour for 2 turns)
+    if (
+      (attacker.kind === 'war_elephant' || attacker.kind === 'mobile_catapult') &&
+      defender.hp > 0 &&
+      defender.faction === 'enemy'
+    ) {
+      defender.armourBreakTurns = 2;
+      const dPos = this.tileToScreen(defender.col, defender.row);
+      this.spawnFloatingText(dPos.x, dPos.y - 44, 'ARMOUR BREAK!', '#f59e0b', 90);
     }
 
     // War Elephant knockback on melee hit (Phalanx Hoplites resist knockback)
@@ -7369,12 +7447,33 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    // Tick down bridge sabotage cooldowns, status timers, & Active Enemy Camps
+    for (const [k, cd] of this.bridgeCooldowns.entries()) {
+      if (cd <= 1) this.bridgeCooldowns.delete(k);
+      else this.bridgeCooldowns.set(k, cd - 1);
+    }
+    for (const u of this.units) {
+      if (u.hp <= 0) continue;
+      if ((u.slowTurns ?? 0) > 0) u.slowTurns = (u.slowTurns ?? 0) - 1;
+      if ((u.armourBreakTurns ?? 0) > 0) u.armourBreakTurns = (u.armourBreakTurns ?? 0) - 1;
+    }
+    if (this.turn % 3 === 0) {
+      for (const camp of this.barracks) {
+        if (camp.hp > 0 && camp.owner === 'enemy') {
+          const open = this.findNearestOpenTile(camp.col, camp.row);
+          if (open) {
+            this.spawnEnemyUnit('raider', open.col, open.row, Math.floor(this.wave * 1.5), 0);
+            const cp = this.tileToScreen(camp.col, camp.row);
+            this.spawnFloatingText(cp.x, cp.y - 24, 'CAMP REINFORCEMENT!', '#f87171');
+          }
+        }
+      }
+    }
+
     // Wave Check: ONLY spawn the next wave once ALL enemies from the previous wave are defeated!
-    // In Conquest Mode, waves keep pressing until the Enemy War Fortress is destroyed!
+    // Strictly respect targetMaxWaves (e.g. 6W stops at Wave 6!) unless Endless Mode is active.
     const livingEnemiesNow = this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length;
-    const conquestOngoing =
-      this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp > 0);
-    if ((this.endlessMode || conquestOngoing || this.wave < this.targetMaxWaves) && livingEnemiesNow === 0) {
+    if ((this.endlessMode || this.wave < this.targetMaxWaves) && livingEnemiesNow === 0) {
       const survivedWave = this.wave;
       this.spawnNextWave(false);
       // Roguelite Bonus Cards trigger after surviving Wave 3, 6, 9 (and every 3 waves in Endless Mode)
@@ -7400,9 +7499,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private spawnNextWave(isInitial: boolean): void {
-    const conquestOngoing =
-      this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp > 0);
-    if (!this.endlessMode && !conquestOngoing && this.wave >= this.targetMaxWaves) return;
+    if (!this.endlessMode && this.wave >= this.targetMaxWaves) return;
     // Defenders of the Gates: +10% Gold Interest (capped at +25G) between waves
     if (!isInitial && this.wave >= 1) {
       const interest = Math.min(GOLD_INTEREST_CAP, Math.floor(this.gold * GOLD_INTEREST_RATE));
@@ -7424,7 +7521,7 @@ export class BattleScene extends Phaser.Scene {
     const waveHpMult = this.nextWaveEnemyHpMult;
     this.nextWaveEnemyHpMult = 1;
 
-    const specs = getWaveSpecs(this.wave);
+    const specs = getWaveSpecs(this.wave, this.enemyFaction);
     const occupied = new Set<string>();
     for (const u of this.units) {
       if (u.hp > 0) occupied.add(coordKey(u.col, u.row));
@@ -7552,11 +7649,10 @@ export class BattleScene extends Phaser.Scene {
     ) {
       this.triggerBonusCardChoiceIfEligible(this.wave);
     }
-    const conquestComplete =
-      this.gameMode === 'conquest'
-        ? Boolean(this.enemyFortress && this.enemyFortress.hp <= 0)
-        : !this.endlessMode && this.wave >= this.targetMaxWaves && livingEnemies === 0;
-    if (conquestComplete) {
+    const fortressDestroyed =
+      this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp <= 0);
+    const wavesCleared = !this.endlessMode && this.wave >= this.targetMaxWaves && livingEnemies === 0;
+    if (fortressDestroyed || wavesCleared) {
       this.bestWave = writeBestWave(this.wave);
       this.screenState = 'victory';
       this.outcome = 'victory';
@@ -7790,12 +7886,12 @@ export class BattleScene extends Phaser.Scene {
         this.screenState === 'playing' &&
         this.phase === 'player' &&
         !this.busyAnimating &&
-        (this.endlessMode ||
-          (this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp > 0)) ||
-          this.wave < this.targetMaxWaves) &&
+        (this.endlessMode || this.wave < this.targetMaxWaves) &&
         this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length <= 2,
       popUsed: this.getPopulationUsed(),
       popCap: this.getPopulationCap(),
+      towerCount: this.towers.filter((t) => t.hp > 0).length,
+      towerCap: getTowerCapForEra(this.era),
       mapId: this.mapId,
       difficulty: this.difficulty,
       nextWaveIn,

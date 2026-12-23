@@ -170,6 +170,8 @@ export interface UnitData {
   veterancy?: 0 | 1 | 2;
   burnTurns?: number;
   burnDmg?: number;
+  slowTurns?: number;
+  armourBreakTurns?: number;
   rallyBuffTurns?: number;
   isFlying?: boolean;
   inPhalanx?: boolean;
@@ -512,6 +514,8 @@ export interface HudSnapshot {
   canCallNextWave: boolean;
   popUsed: number;
   popCap: number;
+  towerCount: number;
+  towerCap: number;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

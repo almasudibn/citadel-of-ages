@@ -10,6 +10,7 @@ import {
   RALLY_CRY_ATK_BONUS,
   TERRAIN_INFO,
   TOWER_TERRITORY_PUSH_RADIUS,
+  getActiveMap,
   getResourceTileAt,
   getTerrainAt,
   isTilePassable,
@@ -155,8 +156,13 @@ export function getEffectiveAttackPower(
   if ((unit.rallyBuffTurns ?? 0) > 0) {
     base = Math.round(base * (1 + RALLY_CRY_ATK_BONUS));
   }
-  if (weather === 'rain' && isPlayerMeleeUnit(unit)) {
-    base = Math.round(base * (1 + RAIN_MELEE_ATK_BONUS));
+  if (weather === 'rain') {
+    const biome = getActiveMap().biome;
+    if (biome === 'volcanic' && (unit.kind === 'mobile_catapult' || (target?.burnTurns ?? 0) > 0)) {
+      base = Math.round(base * 1.25); // Ashfall: +25% Catapult & Fire DMG
+    } else if (biome !== 'desert' && biome !== 'highland' && isPlayerMeleeUnit(unit)) {
+      base = Math.round(base * (1 + RAIN_MELEE_ATK_BONUS));
+    }
   }
   // 0 A.D. Cavalry Charge (+35% ATK after moving 2+ tiles this turn)
   if (unit.kind === 'cavalry' && (unit.movedTilesThisTurn ?? 0) >= 2) {
@@ -207,6 +213,8 @@ export function computeDamageFromPower(
     reducedByArmour = true;
   }
   mult *= extraDefenceMult;
+  // Cap total damage reduction at 70% so stacked Phalanx + Aura + Terrain is tough but never invincible
+  mult = Math.max(0.3, mult);
 
   const damage = Math.max(1, Math.round(rawPower * mult));
   return {
@@ -281,11 +289,13 @@ export function computeDamage(
     }
   }
 
+  const effectiveArmour =
+    (defender.armourBreakTurns ?? 0) > 0 ? Math.max(0, defender.armour - 0.15) : defender.armour;
   const res = computeDamageFromPower(
     raw,
     defender.col,
     defender.row,
-    defender.armour,
+    effectiveArmour,
     applyTerrainDefence,
     extraDefMult
   );
@@ -388,7 +398,8 @@ export function getReachableTiles(
   if (unit.hasMoved || unit.hasAttacked) return [];
 
   const phalanxPenalty = unit.inPhalanx ? -1 : 0;
-  const maxSteps = Math.max(1, unit.moveRange + bonusMoveRange + phalanxPenalty);
+  const slowPenalty = (unit.slowTurns ?? 0) > 0 ? -1 : 0;
+  const maxSteps = Math.max(1, unit.moveRange + bonusMoveRange + phalanxPenalty + slowPenalty);
 
   // 0 = empty, 1 = friendly unit / barricade (pass-through), 2 = enemy unit
   const unitOcc = new Uint8Array(getCellCount());
@@ -920,7 +931,11 @@ export function chooseEnemyMove(
       }
     }
 
-    if (steps >= enemy.moveRange) continue;
+    const enemyEffectiveMove = Math.max(
+      1,
+      enemy.moveRange - ((enemy.slowTurns ?? 0) > 0 ? 1 : 0)
+    );
+    if (steps >= enemyEffectiveMove) continue;
 
     for (const d of DIRS) {
       const nc = curCol + d.col;
