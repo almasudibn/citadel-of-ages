@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { App as CapApp } from '@capacitor/app';
 import { BattleScene, gameEvents } from './scenes/BattleScene';
 import { gameAudio } from './audio';
 import {
@@ -208,8 +209,21 @@ async function boot(): Promise<void> {
   const btnMainMenu = $('btn-main-menu') as HTMLButtonElement;
   const btnRepair = $('btn-repair') as HTMLButtonElement;
   const btnTrap = $('btn-trap') as HTMLButtonElement;
+  const btnSabotage = $('btn-sabotage') as HTMLButtonElement;
+  const btnPhalanx = $('btn-phalanx') as HTMLButtonElement;
+  const btnRaise = $('btn-raise') as HTMLButtonElement;
   const btnGarrison = $('btn-garrison') as HTMLButtonElement;
   const btnRally = $('btn-rally') as HTMLButtonElement;
+  const btnPauseMenu = $('btn-pause-menu') as HTMLButtonElement;
+  const pauseOverlay = $('pause-overlay');
+  const btnPauseResume = $('btn-pause-resume') as HTMLButtonElement;
+  const btnPauseRestart = $('btn-pause-restart') as HTMLButtonElement;
+  const btnPauseMenuHome = $('btn-pause-menu-home') as HTMLButtonElement;
+  const btnFogToggle = $('btn-fog-toggle') as HTMLButtonElement;
+  const btnMinimapToggle = $('btn-minimap-toggle') as HTMLButtonElement;
+  const minimapPanel = $('minimap-panel');
+  const minimapCanvas = $('minimap-canvas') as HTMLCanvasElement;
+  const minimapCtx = minimapCanvas.getContext('2d');
   const btnAdvanceEra = $('btn-advance-era') as HTMLButtonElement;
   const btnUndo = $('btn-undo') as HTMLButtonElement;
   const btnNextUnit = $('btn-next-unit') as HTMLButtonElement;
@@ -349,6 +363,9 @@ async function boot(): Promise<void> {
       btn.setAttribute('aria-checked', sel ? 'true' : 'false');
     }
     difficultyHintEl.textContent = DIFFICULTIES[snap.difficulty].shortDesc;
+    btnFogToggle.textContent = snap.fogOfWar ? 'ON' : 'OFF';
+    btnFogToggle.classList.toggle('active', snap.fogOfWar);
+    btnFogToggle.setAttribute('aria-pressed', snap.fogOfWar ? 'true' : 'false');
   }
 
   if (typeof ResizeObserver !== 'undefined') {
@@ -682,8 +699,8 @@ async function boot(): Promise<void> {
         : snap.activeMenu.type === 'barricade'
           ? `barricade:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.wood}:${snap.barricadeWoodCost}:${snap.barricadeMaxHp}`
           : snap.activeMenu.type === 'tower'
-            ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}`
-            : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}`;
+            ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}:${snap.activeMenu.targetPriority}`
+            : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}`;
 
     if (menuSig === lastContextMenuSig) {
       return;
@@ -741,6 +758,31 @@ async function boot(): Promise<void> {
           battleScene.buildTower(kind, col, row);
         });
         ctxOptions.appendChild(btn);
+      }
+
+      // 0 A.D. Forward Barracks on Grass tiles inside territory
+      if (terrainLabel.toLowerCase().includes('grass')) {
+        const canAffordBarracks =
+          snap.gold >= snap.barracksGoldCost && snap.wood >= snap.barracksWoodCost;
+        const bBtn = document.createElement('button');
+        bBtn.type = 'button';
+        bBtn.className = 'ctx-item';
+        bBtn.disabled = !canAffordBarracks;
+        bBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/barracks.png" alt="Forward Barracks">
+          <div class="ctx-meta">
+            <span class="ctx-name">Forward Barracks</span>
+            <span class="ctx-desc">Recruit units at the front</span>
+            <div class="ctx-cost">
+              <span class="cost-wood">${snap.barracksWoodCost}W</span>
+              <span class="cost-gold">${snap.barracksGoldCost}G</span>
+            </div>
+          </div>
+        `;
+        bBtn.addEventListener('click', () => {
+          battleScene.buildBarracks(col, row);
+        });
+        ctxOptions.appendChild(bBtn);
       }
 
       // Iron Age unique Great Wonder (1 per battle; hidden once built)
@@ -836,6 +878,28 @@ async function boot(): Promise<void> {
         ctxOptions.appendChild(ungarBtn);
       }
 
+      // 2b. Tower Target Priority toggle (Defenders of the Gates)
+      const prioLabels: Record<string, string> = {
+        closest: 'CLOSEST',
+        lowest_hp: 'LOWEST HP',
+        boss_siege: 'BOSS / AIR',
+      };
+      const prioBtn = document.createElement('button');
+      prioBtn.type = 'button';
+      prioBtn.className = 'ctx-item';
+      prioBtn.innerHTML = `
+        <img class="ctx-icon" src="assets/sprites/archer.png" alt="Target Priority">
+        <div class="ctx-meta">
+          <span class="ctx-name">TARGET: ${prioLabels[m.targetPriority] ?? 'CLOSEST'}</span>
+          <span class="ctx-desc">Tap to switch fire priority</span>
+          <div class="ctx-cost"><span class="cost-wood">FREE</span></div>
+        </div>
+      `;
+      prioBtn.addEventListener('click', () => {
+        battleScene.cycleTowerTargetPriority(m.towerId);
+      });
+      ctxOptions.appendChild(prioBtn);
+
       // 3. Sell Tower button (60% refund)
       const sellBtn = document.createElement('button');
       sellBtn.type = 'button';
@@ -853,8 +917,11 @@ async function boot(): Promise<void> {
       });
       ctxOptions.appendChild(sellBtn);
     } else if (snap.activeMenu.type === 'recruit') {
-      ctxTitle.textContent = snap.hasRecruitSpace
-        ? 'RECRUIT AT CITADEL (SPAWNS ADJACENT)'
+      const srcName = snap.activeMenu.sourceName
+        ? snap.activeMenu.sourceName.toUpperCase()
+        : 'CITADEL';
+      ctxTitle.textContent = snap.activeMenu.origin || snap.hasRecruitSpace
+        ? `RECRUIT AT ${srcName} (SPAWNS ADJACENT)`
         : 'CITADEL — NO ADJACENT EMPTY TILE';
 
       // Ancient Empires Revive Commander option if Commander has fallen
@@ -1042,6 +1109,19 @@ async function boot(): Promise<void> {
       btnTrap.classList.toggle('active', snap.trapPlacementMode);
       btnTrap.title = `Place a hidden Spike Trap on an adjacent road tile (${snap.trapWoodCost} Wood)`;
       btnTrap.disabled = !snap.canAffordTrap && !snap.trapPlacementMode;
+    }
+
+    // 0 A.D. Phalanx, Sorceress Raise Skeleton, Sapper Bridge Sabotage, Garrison buttons
+    btnPhalanx.classList.toggle('hud-hidden', !snap.showPhalanxBtn);
+    if (snap.showPhalanxBtn) {
+      btnPhalanx.classList.toggle('active', snap.isSelectedInPhalanx);
+      btnPhalanx.textContent = snap.isSelectedInPhalanx ? '🛡 PHALANX ON' : '🛡 PHALANX';
+    }
+    btnRaise.classList.toggle('hud-hidden', !snap.showRaiseSkeletonBtn);
+    btnSabotage.classList.toggle('hud-hidden', !snap.showSabotageBtn);
+    if (snap.showSabotageBtn) {
+      btnSabotage.textContent = '💣 BRIDGE (15W)';
+      btnSabotage.disabled = !snap.canAffordSabotage;
     }
 
     // 0 A.D. Garrison contextual button
@@ -1284,6 +1364,150 @@ async function boot(): Promise<void> {
 
   btnGarrison.addEventListener('click', () => {
     battleScene.garrisonSelectedUnit();
+  });
+
+  btnPhalanx.addEventListener('click', () => {
+    battleScene.togglePhalanx();
+  });
+
+  btnRaise.addEventListener('click', () => {
+    battleScene.raiseSkeletonFromTombstone();
+  });
+
+  btnSabotage.addEventListener('click', () => {
+    battleScene.sabotageAdjacentBridge();
+  });
+
+  btnFogToggle.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.8);
+    battleScene.setBattleSetup({ fogOfWar: !battleScene.fogOfWar });
+  });
+
+  btnPauseMenu.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.8);
+    pauseOverlay.classList.remove('hud-hidden');
+  });
+
+  btnPauseResume.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    pauseOverlay.classList.add('hud-hidden');
+  });
+
+  btnPauseRestart.addEventListener('click', () => {
+    pauseOverlay.classList.add('hud-hidden');
+    battleScene.restartGame();
+  });
+
+  btnPauseMenuHome.addEventListener('click', () => {
+    pauseOverlay.classList.add('hud-hidden');
+    battleScene.returnToTitle();
+  });
+
+  // Interactive Tap-to-Jump Mini-Map rendering & input
+  let minimapVisible = false;
+  const renderMiniMap = (): void => {
+    if (!minimapVisible || !minimapCtx) return;
+    const snap = battleScene.getMiniMapSnapshot();
+    const W = minimapCanvas.width;
+    const H = minimapCanvas.height;
+    const N = Math.max(1, snap.size);
+    const cellW = W / N;
+    const cellH = H / N;
+
+    minimapCtx.fillStyle = '#1b2217';
+    minimapCtx.fillRect(0, 0, W, H);
+
+    // Villages
+    for (const v of snap.villages) {
+      minimapCtx.fillStyle = v.owner === 'player' ? '#60a5fa' : '#a8a29e';
+      minimapCtx.fillRect(v.col * cellW, v.row * cellH, Math.max(3, cellW), Math.max(3, cellH));
+    }
+    // Barracks / Enemy Camps
+    for (const b of snap.barracks) {
+      minimapCtx.fillStyle = b.owner === 'player' ? '#3b82f6' : '#dc2626';
+      minimapCtx.fillRect(b.col * cellW, b.row * cellH, Math.max(4, cellW), Math.max(4, cellH));
+    }
+    // Towers
+    minimapCtx.fillStyle = '#38bdf8';
+    for (const t of snap.towers) {
+      minimapCtx.fillRect(t.col * cellW, t.row * cellH, Math.max(3, cellW), Math.max(3, cellH));
+    }
+    // Citadel
+    minimapCtx.fillStyle = '#facc15';
+    minimapCtx.fillRect(
+      snap.citadel.col * cellW - 1,
+      snap.citadel.row * cellH - 1,
+      Math.max(5, cellW + 2),
+      Math.max(5, cellH + 2)
+    );
+    // Player Units
+    minimapCtx.fillStyle = '#4ade80';
+    for (const u of snap.playerUnits) {
+      minimapCtx.fillRect(u.col * cellW, u.row * cellH, Math.max(3, cellW), Math.max(3, cellH));
+    }
+    // Enemy Units
+    minimapCtx.fillStyle = '#f87171';
+    for (const e of snap.enemyUnits) {
+      minimapCtx.fillRect(e.col * cellW, e.row * cellH, Math.max(3, cellW), Math.max(3, cellH));
+    }
+    // Camera viewport frame
+    minimapCtx.strokeStyle = '#ffffff';
+    minimapCtx.lineWidth = 1.5;
+    minimapCtx.strokeRect(
+      snap.camRect.x * W,
+      snap.camRect.y * H,
+      Math.max(8, snap.camRect.w * W),
+      Math.max(8, snap.camRect.h * H)
+    );
+  };
+
+  window.setInterval(() => {
+    if (minimapVisible && battleScene.screenState === 'playing') {
+      renderMiniMap();
+    }
+  }, 220);
+
+  btnMinimapToggle.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.8);
+    minimapVisible = !minimapVisible;
+    minimapPanel.classList.toggle('hud-hidden', !minimapVisible);
+    btnMinimapToggle.style.borderColor = minimapVisible ? '#facc15' : '';
+    if (minimapVisible) renderMiniMap();
+  });
+
+  minimapCanvas.addEventListener('pointerdown', (e: PointerEvent) => {
+    const rect = minimapCanvas.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+    battleScene.jumpCameraToNormalized(nx, ny);
+    renderMiniMap();
+  });
+
+  // Smart Android Hardware/Gesture Back Button via @capacitor/app
+  void CapApp.addListener('backButton', () => {
+    if (!pauseOverlay.classList.contains('hud-hidden')) {
+      pauseOverlay.classList.add('hud-hidden');
+      return;
+    }
+    if (!campaignOverlay.classList.contains('hud-hidden')) {
+      campaignOverlay.classList.add('hud-hidden');
+      return;
+    }
+    if (!legendsOverlay.classList.contains('hud-hidden')) {
+      legendsOverlay.classList.add('hud-hidden');
+      return;
+    }
+    if (!contextMenu.classList.contains('hud-hidden')) {
+      battleScene.closeMenu();
+      return;
+    }
+    if (battleScene.screenState === 'playing') {
+      pauseOverlay.classList.remove('hud-hidden');
+    }
+  }).catch(() => {
+    // Ignore on non-Capacitor web browsers
   });
 
   btnRally.addEventListener('click', () => {

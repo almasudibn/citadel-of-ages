@@ -22,6 +22,7 @@ export interface BattleSetupConfig {
   mapId: MapId;
   difficulty: DifficultyId;
   campaignStage?: number | null;
+  fogOfWar?: boolean;
 }
 
 export type MetaUpgradeId =
@@ -90,6 +91,8 @@ export type PlayerUnitKind =
   | 'archer'
   | 'priestess'
   | 'sapper'
+  | 'sorceress'
+  | 'skeleton'
   | 'cavalry'
   | 'war_elephant'
   | 'commander';
@@ -98,6 +101,7 @@ export type EnemyUnitKind =
   | 'enemy_archer'
   | 'armoured_swordsman'
   | 'raider_cavalry'
+  | 'sky_raider'
   | 'enemy_shaman'
   | 'battering_ram'
   | 'raider_warlord'
@@ -160,6 +164,34 @@ export interface UnitData {
   burnTurns?: number;
   burnDmg?: number;
   rallyBuffTurns?: number;
+  isFlying?: boolean;
+  inPhalanx?: boolean;
+  movedTilesThisTurn?: number;
+}
+
+export type TowerTargetPriority = 'closest' | 'lowest_hp' | 'boss_siege';
+
+export interface TombstoneData {
+  id: string;
+  col: number;
+  row: number;
+  turnsLeft: number;
+}
+
+export interface BrokenBridgeData {
+  col: number;
+  row: number;
+  turnsLeft: number;
+}
+
+export interface BarracksData {
+  id: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+  owner: 'player' | 'enemy';
+  name: string;
 }
 
 export interface SpikeTrapData {
@@ -210,6 +242,7 @@ export interface TowerData {
   investedGold?: number;
   investedWood?: number;
   garrisonedUnit?: UnitData | null;
+  targetPriority?: TowerTargetPriority;
 }
 
 export interface BarricadeData {
@@ -269,8 +302,9 @@ export type ActiveMenuState =
       sellWoodRefund: number;
       garrisonedUnitName: string | null;
       canUngarrison: boolean;
+      targetPriority: TowerTargetPriority;
     }
-  | { type: 'recruit' }
+  | { type: 'recruit'; origin?: TileCoord; sourceName?: string }
   | null;
 
 export interface NextEraInfo {
@@ -401,6 +435,14 @@ export interface HudSnapshot {
   canReviveCommander: boolean;
   reviveCommanderCost: number;
   commanderDead: boolean;
+  showPhalanxBtn: boolean;
+  isSelectedInPhalanx: boolean;
+  showRaiseSkeletonBtn: boolean;
+  showSabotageBtn: boolean;
+  canAffordSabotage: boolean;
+  fogOfWar: boolean;
+  barracksGoldCost: number;
+  barracksWoodCost: number;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

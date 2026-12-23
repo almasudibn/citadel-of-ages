@@ -1,7 +1,11 @@
 import Phaser from 'phaser';
 import EventEmitter from 'eventemitter3';
 import {
+  ANTI_AIR_ATK_BONUS,
   AUTO_MASONRY_HEAL,
+  BARRACKS_GOLD_COST,
+  BARRACKS_MAX_HP,
+  BARRACKS_WOOD_COST,
   BARRICADE_MAX_HP,
   BARRICADE_WOOD_COST,
   BONUS_CARDS,
@@ -15,6 +19,7 @@ import {
   COMMANDER_REVIVE_BASE_GOLD,
   COMMANDER_REVIVE_STEP_GOLD,
   COMMANDER_XP_THRESHOLDS,
+  COUNTER_ATTACK_MULT,
   DIFFICULTIES,
   ELEPHANT_COLLISION_DAMAGE,
   ELITE_KILLS_REQ,
@@ -25,6 +30,8 @@ import {
   FORCED_MARCH_TURNS,
   GARRISON_ATK_BONUS,
   GARRISON_HEAL_AMOUNT,
+  GOLD_INTEREST_CAP,
+  GOLD_INTEREST_RATE,
   GRID_SIZE,
   HEAVY_SPIKES_DAMAGE,
   HEAVY_SPIKES_WOOD_DISCOUNT,
@@ -43,6 +50,8 @@ import {
   REPAIR_WOOD_COST,
   RUIN_CACHE_GOLD,
   RUIN_CACHE_WOOD,
+  SABOTAGE_TURNS,
+  SABOTAGE_WOOD_COST,
   SHAMAN_HEAL_AMOUNT,
   SHAMAN_HEAL_RANGE,
   SPIKE_TRAP_DAMAGE,
@@ -51,6 +60,7 @@ import {
   STARTING_UNITS,
   STARTING_WOOD,
   TERRAIN_INFO,
+  TOMBSTONE_TURNS,
   TOWER_BLUEPRINTS,
   TOWER_SELL_REFUND_RATE,
   TOWER_UPGRADE_ATK_MULT,
@@ -81,16 +91,20 @@ import {
   getWaveSpecs,
   isEraAtLeast,
   isTilePassable,
+  restoreActiveMapTerrain,
   setActiveMap,
+  setMapTerrainAt,
 } from '../mapData';
 import {
   ActiveMenuState,
   AncientRuinData,
+  BarracksData,
   BarricadeData,
   BarrelData,
   BattleSaveData,
   BattleSetupConfig,
   BonusCardId,
+  BrokenBridgeData,
   CapturePointData,
   ClassicalDoctrine,
   DifficultyId,
@@ -107,8 +121,10 @@ import {
   ScreenState,
   SpikeTrapData,
   TileCoord,
+  TombstoneData,
   TowerData,
   TowerKind,
+  TowerTargetPriority,
   TurnPhase,
   UndoMoveRecord,
   UnitData,
@@ -137,6 +153,7 @@ import {
   hasAdjacentAlly,
   isAdjacentToCommander,
   isCitadelTile,
+  isFlankedByPlayer,
   isInsideGrid,
   isInsideTerritory,
   isPlayerMeleeUnit,
@@ -300,9 +317,16 @@ export class BattleScene extends Phaser.Scene {
   private pinchStartZoom = 1;
   private hasInitialCameraFocus = false;
   private forecastLayer!: Phaser.GameObjects.Container;
+  private fogGraphics!: Phaser.GameObjects.Graphics;
+  public fogOfWar = false;
   private commanderDeaths = 0;
   private commanderLastLevel = 1;
   private commanderLastXp = 0;
+  private tombstones: TombstoneData[] = [];
+  private tombstoneVisuals = new Map<string, { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image }>();
+  private brokenBridges: BrokenBridgeData[] = [];
+  private barracks: BarracksData[] = [];
+  private barracksVisuals = new Map<string, { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; tag: Phaser.GameObjects.Text }>();
 
   // Game state
   public screenState: ScreenState = 'title';
@@ -472,6 +496,12 @@ export class BattleScene extends Phaser.Scene {
     this.load.image('spike_trap', 'assets/sprites/spike_trap.png');
     this.load.image('village_mine', 'assets/sprites/village_mine.png');
     this.load.image('ancient_ruins', 'assets/sprites/ancient_ruins.png');
+    this.load.image('sorceress', 'assets/sprites/sorceress.png');
+    this.load.image('skeleton', 'assets/sprites/skeleton.png');
+    this.load.image('tombstone', 'assets/sprites/tombstone.png');
+    this.load.image('sky_raider', 'assets/sprites/sky_raider.png');
+    this.load.image('barracks', 'assets/sprites/barracks.png');
+    this.load.image('enemy_camp', 'assets/sprites/enemy_camp.png');
   }
 
   public init(): void {
@@ -568,6 +598,7 @@ export class BattleScene extends Phaser.Scene {
     this.propLayer = this.add.container(0, 0);
     this.unitLayer = this.add.container(0, 0);
     this.forecastLayer = this.add.container(0, 0).setDepth(35);
+    this.fogGraphics = this.add.graphics().setDepth(38);
     this.fxLayer = this.add.container(0, 0);
     this.rainGraphics = this.add.graphics().setDepth(40);
     this.initRainDrops();
@@ -965,6 +996,9 @@ export class BattleScene extends Phaser.Scene {
     }
     if (setup.difficulty && setup.difficulty in DIFFICULTIES) {
       this.difficulty = setup.difficulty;
+    }
+    if (typeof setup.fogOfWar === 'boolean') {
+      this.fogOfWar = setup.fogOfWar;
     }
 
     if (this.screenState === 'title') {
@@ -1592,6 +1626,29 @@ export class BattleScene extends Phaser.Scene {
     this.commanderLastLevel = 1;
     this.commanderLastXp = 0;
     this.hasInitialCameraFocus = false;
+    restoreActiveMapTerrain();
+    for (const v of this.tombstoneVisuals.values()) v.container.destroy();
+    this.tombstoneVisuals.clear();
+    this.tombstones = [];
+    this.brokenBridges = [];
+    for (const v of this.barracksVisuals.values()) v.container.destroy();
+    this.barracksVisuals.clear();
+    this.barracks = [];
+
+    // Spawn capturable Enemy Forward Camps on larger maps (14x14..30x30)
+    for (const ec of getActiveMap().enemyCamps ?? []) {
+      const b: BarracksData = {
+        id: `barracks_${this.nextEntityId++}`,
+        col: ec.col,
+        row: ec.row,
+        hp: BARRACKS_MAX_HP,
+        maxHp: BARRACKS_MAX_HP,
+        owner: 'enemy',
+        name: 'Enemy War Camp',
+      };
+      this.barracks.push(b);
+      this.createBarracksVisual(b);
+    }
     // Interactive Map Objectives: 2 Neutral Villages/Gold Mines + 2 Ancient Ruins
     for (const spec of getActiveCapturePointSpecs()) {
       const cp: CapturePointData = {
@@ -2382,6 +2439,7 @@ export class BattleScene extends Phaser.Scene {
       atkBuffTurns: 0,
       goldReward: base.goldReward,
       isBoss: Boolean(base.isBoss),
+      isFlying: Boolean(base.isFlying),
       burnTurns: 0,
       burnDmg: 0,
     };
@@ -2636,10 +2694,192 @@ export class BattleScene extends Phaser.Scene {
       this.positionUnitVisual(u);
     }
 
+    // Tombstones & Forward Barracks / Enemy Camps
+    for (const ts of this.tombstones) {
+      this.positionTombstoneVisual(ts);
+    }
+    for (const bk of this.barracks) {
+      if (bk.hp > 0) this.positionBarracksVisual(bk);
+    }
+
     this.redrawTerritoryBorder();
     this.redrawCommanderAura();
     this.redrawHighlights();
+    this.redrawFogOfWar();
     this.syncCameraAfterLayout();
+  }
+
+  private createTombstoneVisual(ts: TombstoneData): void {
+    const container = this.add.container(0, 0);
+    const sprite = this.add.image(0, 0, 'tombstone').setOrigin(0.5, 0.56);
+    container.add([sprite]);
+    this.propLayer.add(container);
+    this.tombstoneVisuals.set(ts.id, { container, sprite });
+    this.positionTombstoneVisual(ts);
+  }
+
+  private positionTombstoneVisual(ts: TombstoneData): void {
+    const v = this.tombstoneVisuals.get(ts.id);
+    if (!v) return;
+    const pos = this.tileToScreen(ts.col, ts.row);
+    v.container.setPosition(pos.x, pos.y);
+    v.sprite.setDisplaySize(this.tileSize * 0.72, this.tileSize * 0.72);
+  }
+
+  private spawnTombstoneAt(col: number, row: number): void {
+    if (this.tombstones.some((t) => t.col === col && t.row === row)) return;
+    const ts: TombstoneData = {
+      id: `tomb_${this.nextEntityId++}`,
+      col,
+      row,
+      turnsLeft: TOMBSTONE_TURNS,
+    };
+    this.tombstones.push(ts);
+    this.createTombstoneVisual(ts);
+  }
+
+  private createBarracksVisual(bk: BarracksData): void {
+    const container = this.add.container(0, 0);
+    const key = bk.owner === 'player' ? 'barracks' : 'enemy_camp';
+    const sprite = this.add.image(0, 0, key).setOrigin(0.5, 0.58);
+    const tag = this.add
+      .text(0, 18, bk.owner === 'player' ? 'BARRACKS' : 'ENEMY CAMP', {
+        fontFamily: 'Silkscreen, monospace',
+        fontSize: '8px',
+        color: bk.owner === 'player' ? '#93c5fd' : '#fca5a5',
+        backgroundColor: '#1a1410cc',
+        padding: { x: 2, y: 1 },
+      })
+      .setOrigin(0.5);
+    container.add([sprite, tag]);
+    this.propLayer.add(container);
+    this.barracksVisuals.set(bk.id, { container, sprite, tag });
+    this.positionBarracksVisual(bk);
+  }
+
+  private positionBarracksVisual(bk: BarracksData): void {
+    const v = this.barracksVisuals.get(bk.id);
+    if (!v) return;
+    const pos = this.tileToScreen(bk.col, bk.row);
+    v.container.setPosition(pos.x, pos.y);
+    v.sprite.setDisplaySize(this.tileSize * 0.96, this.tileSize * 0.96);
+    v.tag.setPosition(0, this.tileSize * 0.36);
+    v.tag.setFontSize(`${Math.max(7, Math.round(this.tileSize * 0.16))}px`);
+  }
+
+  private redrawFogOfWar(): void {
+    if (!this.fogGraphics) return;
+    this.fogGraphics.clear();
+    if (!this.fogOfWar || this.screenState !== 'playing') {
+      for (const u of this.units) {
+        const uv = this.unitVisuals.get(u.id);
+        if (uv) uv.container.setVisible(true);
+      }
+      return;
+    }
+
+    const vis = new Uint8Array(GRID_SIZE * GRID_SIZE);
+    const reveal = (cx: number, cy: number, r: number) => {
+      for (let row = Math.max(0, cy - r); row <= Math.min(GRID_SIZE - 1, cy + r); row++) {
+        for (let col = Math.max(0, cx - r); col <= Math.min(GRID_SIZE - 1, cx + r); col++) {
+          if (manhattan({ col: cx, row: cy }, { col, row }) <= r) {
+            vis[row * GRID_SIZE + col] = 1;
+          }
+        }
+      }
+    };
+
+    reveal(CITADEL_POS.col, CITADEL_POS.row, 4);
+    for (const u of this.units) {
+      if (u.hp > 0 && u.faction === 'player') {
+        const r = u.kind === 'cavalry' || u.isCommander ? 4 : 3;
+        reveal(u.col, u.row, r);
+      }
+    }
+    for (const t of this.towers) {
+      if (t.hp > 0) reveal(t.col, t.row, t.range + 2);
+    }
+    for (const bk of this.barracks) {
+      if (bk.hp > 0 && bk.owner === 'player') reveal(bk.col, bk.row, 3);
+    }
+    for (const cp of this.capturePoints) {
+      if (cp.owner === 'player') reveal(cp.col, cp.row, 3);
+    }
+
+    this.fogGraphics.fillStyle(0x0b0a09, 0.72);
+    for (let row = 0; row < GRID_SIZE; row++) {
+      for (let col = 0; col < GRID_SIZE; col++) {
+        if (vis[row * GRID_SIZE + col] === 0) {
+          this.fogGraphics.fillRect(
+            this.boardX + col * this.tileSize,
+            this.boardY + row * this.tileSize,
+            this.tileSize,
+            this.tileSize
+          );
+        }
+      }
+    }
+
+    for (const u of this.units) {
+      if (u.hp <= 0 || u.faction !== 'enemy') continue;
+      const uv = this.unitVisuals.get(u.id);
+      if (uv) {
+        uv.container.setVisible(vis[u.row * GRID_SIZE + u.col] === 1);
+      }
+    }
+  }
+
+  public getMiniMapSnapshot(): {
+    size: number;
+    citadel: TileCoord;
+    playerUnits: TileCoord[];
+    enemyUnits: TileCoord[];
+    towers: TileCoord[];
+    barracks: Array<{ col: number; row: number; owner: 'player' | 'enemy' }>;
+    villages: Array<{ col: number; row: number; owner: string }>;
+    camRect: { x: number; y: number; w: number; h: number };
+  } {
+    const cam = this.cameras.main;
+    const boardPx = Math.max(1, this.tileSize * GRID_SIZE);
+    const z = Math.max(0.25, this.cameraZoom);
+    const viewW = (cam?.width ?? 400) / z;
+    const viewH = (cam?.height ?? 800) / z;
+    const cx = (cam?.scrollX ?? 0) + (cam?.width ?? 400) * 0.5;
+    const cy = (cam?.scrollY ?? 0) + (cam?.height ?? 800) * 0.5;
+    const left = (cx - viewW * 0.5) / boardPx;
+    const top = (cy - viewH * 0.5) / boardPx;
+
+    return {
+      size: GRID_SIZE,
+      citadel: { ...CITADEL_POS },
+      playerUnits: this.units.filter((u) => u.hp > 0 && u.faction === 'player').map((u) => ({ col: u.col, row: u.row })),
+      enemyUnits: this.units
+        .filter((u) => {
+          if (u.hp <= 0 || u.faction !== 'enemy') return false;
+          if (!this.fogOfWar) return true;
+          const uv = this.unitVisuals.get(u.id);
+          return uv ? uv.container.visible : true;
+        })
+        .map((u) => ({ col: u.col, row: u.row })),
+      towers: this.towers.filter((t) => t.hp > 0).map((t) => ({ col: t.col, row: t.row })),
+      barracks: this.barracks.filter((b) => b.hp > 0).map((b) => ({ col: b.col, row: b.row, owner: b.owner })),
+      villages: this.capturePoints.map((c) => ({ col: c.col, row: c.row, owner: c.owner })),
+      camRect: {
+        x: Phaser.Math.Clamp(left, 0, 1),
+        y: Phaser.Math.Clamp(top, 0, 1),
+        w: Phaser.Math.Clamp(viewW / boardPx, 0.08, 1),
+        h: Phaser.Math.Clamp(viewH / boardPx, 0.08, 1),
+      },
+    };
+  }
+
+  public jumpCameraToNormalized(nx: number, ny: number): void {
+    const cam = this.cameras.main;
+    if (!cam) return;
+    const boardPx = this.tileSize * GRID_SIZE;
+    cam.centerOn(Phaser.Math.Clamp(nx, 0, 1) * boardPx, Phaser.Math.Clamp(ny, 0, 1) * boardPx);
+    this.clampCameraScroll();
+    gameHaptics.light();
   }
 
   private getDefaultZoom(): { zoom: number; mode: 'fit' | 'fill' } {
@@ -3101,18 +3341,36 @@ export class BattleScene extends Phaser.Scene {
           if (selUnit && target.type === 'unit' && this.forecastLayer) {
             const enemy = this.units.find((u) => u.id === target.id && u.hp > 0);
             if (enemy) {
-              const effAtk = getEffectiveAttackPower(selUnit, this.units, this.weather);
-              const { damage } = computeDamageFromPower(
-                effAtk,
-                enemy.col,
-                enemy.row,
-                enemy.armour,
-                true
+              const dmgRes = computeDamage(
+                selUnit,
+                enemy,
+                true,
+                this.units,
+                this.classicalDoctrine,
+                this.playerFaction,
+                this.weather
               );
+              const damage = dmgRes.damage;
               const isKill = damage >= enemy.hp;
-              const labelText = isKill ? `KILL! -${damage}` : `-${damage}`;
+              const willCounter =
+                !isKill && selUnit.attackRange === 1 && enemy.attackRange === 1 && !enemy.isFlying;
+              const counterDmg = willCounter
+                ? computeDamageFromPower(
+                    Math.max(1, Math.round(enemy.atk * COUNTER_ATTACK_MULT)),
+                    selUnit.col,
+                    selUnit.row,
+                    selUnit.armour,
+                    true,
+                    selUnit.inPhalanx ? 0.65 : 1
+                  ).damage
+                : 0;
+              const labelText = isKill
+                ? `KILL! -${damage}`
+                : willCounter
+                  ? `-${damage} ⚔-${counterDmg}`
+                  : `-${damage}`;
               const pos = this.tileToScreen(enemy.col, enemy.row);
-              const pillW = Math.max(32, Math.round(this.tileSize * (isKill ? 0.94 : 0.62)));
+              const pillW = Math.max(36, Math.round(this.tileSize * (isKill || willCounter ? 1.05 : 0.64)));
               const pillH = Math.max(13, Math.round(this.tileSize * 0.25));
               const pillY = pos.y + this.tileSize * 0.34;
               const bg = this.add
@@ -3121,7 +3379,7 @@ export class BattleScene extends Phaser.Scene {
               const txt = this.add
                 .text(pos.x, pillY, labelText, {
                   fontFamily: 'Silkscreen, monospace',
-                  fontSize: `${Math.max(8, Math.round(this.tileSize * 0.17))}px`,
+                  fontSize: `${Math.max(7.5, Math.round(this.tileSize * 0.16))}px`,
                   color: isKill ? '#fde047' : '#fecaca',
                   fontStyle: 'bold',
                 })
@@ -3633,6 +3891,31 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
+    // 3c. Clicking a Player Forward Barracks -> open Recruit Menu at this Barracks!
+    const tappedBarracks = this.barracks.find(
+      (b) => b.hp > 0 && b.col === col && b.row === row
+    );
+    if (tappedBarracks) {
+      gameAudio.playSfx('select');
+      gameHaptics.light();
+      if (tappedBarracks.owner === 'player') {
+        this.selectedTile = { col, row };
+        this.activeMenu = {
+          type: 'recruit',
+          origin: { col, row },
+          sourceName: tappedBarracks.name,
+        };
+        this.infoTitle = `${tappedBarracks.name.toUpperCase()} — FORWARD RECRUITMENT`;
+        this.infoSub = 'Recruit fresh troops directly on the front line!';
+      } else {
+        this.infoTitle = 'ENEMY WAR CAMP';
+        this.infoSub = 'Move any allied unit onto this camp to capture it into a Forward Barracks!';
+      }
+      this.redrawHighlights();
+      this.emitHud();
+      return;
+    }
+
     // 4. Clicking an existing Tower -> inspect it + show range + Upgrade / Sell / Garrison menu
     const tappedTower = this.towers.find((t) => t.hp > 0 && t.col === col && t.row === row);
     if (tappedTower) {
@@ -4106,7 +4389,172 @@ export class BattleScene extends Phaser.Scene {
       sellWoodRefund: refund.woodRefund,
       garrisonedUnitName: tower.garrisonedUnit ? tower.garrisonedUnit.name : null,
       canUngarrison,
+      targetPriority: tower.targetPriority ?? 'closest',
     };
+  }
+
+  public cycleTowerTargetPriority(towerId: string): boolean {
+    const tower = this.towers.find((t) => t.id === towerId && t.hp > 0);
+    if (!tower) return false;
+    const order: TowerTargetPriority[] = ['closest', 'lowest_hp', 'boss_siege'];
+    const cur = tower.targetPriority ?? 'closest';
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    tower.targetPriority = next;
+    gameAudio.playSfx('select', 0.85);
+    gameHaptics.light();
+    this.activeMenu = this.buildTowerMenuState(tower);
+    this.emitHud();
+    return true;
+  }
+
+  public buildBarracks(col: number, row: number): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.gold < BARRACKS_GOLD_COST || this.wood < BARRACKS_WOOD_COST) return false;
+    const radius = ERA_CONFIG[this.era].territoryRadius;
+    if (!isInsideTerritory(col, row, radius, this.towers)) return false;
+    if (getTerrainAt(col, row) !== 'grass') return false;
+    if (
+      this.units.some((u) => u.hp > 0 && u.col === col && u.row === row) ||
+      this.towers.some((t) => t.hp > 0 && t.col === col && t.row === row) ||
+      this.barracks.some((b) => b.hp > 0 && b.col === col && b.row === row)
+    ) {
+      return false;
+    }
+
+    this.gold -= BARRACKS_GOLD_COST;
+    this.wood -= BARRACKS_WOOD_COST;
+    const bk: BarracksData = {
+      id: `barracks_${this.nextEntityId++}`,
+      col,
+      row,
+      hp: BARRACKS_MAX_HP,
+      maxHp: BARRACKS_MAX_HP,
+      owner: 'player',
+      name: 'Forward Barracks',
+    };
+    this.barracks.push(bk);
+    this.createBarracksVisual(bk);
+    this.redrawFogOfWar();
+
+    const pos = this.tileToScreen(col, row);
+    gameAudio.playSfx('tower_build');
+    gameHaptics.medium();
+    this.spawnBurst(pos.x, pos.y, 0x3b82f6, 14);
+    this.spawnFloatingText(pos.x, pos.y - 20, 'BARRACKS BUILT!', '#93c5fd');
+    this.activeMenu = null;
+    this.selectedTile = null;
+    this.infoTitle = 'FORWARD BARRACKS BUILT';
+    this.infoSub = 'Tap the Barracks anytime to recruit troops directly at the front line!';
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
+  public togglePhalanx(): boolean {
+    if (!this.selectedUnitId || this.phase !== 'player') return false;
+    const unit = this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0);
+    if (!unit || unit.kind !== 'hoplite') return false;
+    unit.inPhalanx = !unit.inPhalanx;
+    const pos = this.tileToScreen(unit.col, unit.row);
+    gameAudio.playSfx('buff', 0.8);
+    gameHaptics.light();
+    this.spawnFloatingText(
+      pos.x,
+      pos.y - 20,
+      unit.inPhalanx ? '🛡 PHALANX (+35% DEF)' : 'PHALANX OFF',
+      unit.inPhalanx ? '#7dd3fc' : '#cbd5e1'
+    );
+    this.selectUnit(unit);
+    return true;
+  }
+
+  private getAdjacentTombstoneForSelected(): TombstoneData | null {
+    if (!this.selectedUnitId || this.phase !== 'player') return null;
+    const u = this.units.find((x) => x.id === this.selectedUnitId && x.hp > 0);
+    if (!u || u.kind !== 'sorceress' || u.hasAttacked) return null;
+    return (
+      this.tombstones.find(
+        (ts) =>
+          chebyshev({ col: u.col, row: u.row }, { col: ts.col, row: ts.row }) <= 2 &&
+          !this.units.some((other) => other.hp > 0 && other.col === ts.col && other.row === ts.row)
+      ) ?? null
+    );
+  }
+
+  public raiseSkeletonFromTombstone(): boolean {
+    const ts = this.getAdjacentTombstoneForSelected();
+    if (!ts || !this.selectedUnitId) return false;
+    const sorc = this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0);
+    if (!sorc) return false;
+
+    const idx = this.tombstones.findIndex((t) => t.id === ts.id);
+    if (idx >= 0) this.tombstones.splice(idx, 1);
+    const tv = this.tombstoneVisuals.get(ts.id);
+    if (tv) {
+      tv.container.destroy();
+      this.tombstoneVisuals.delete(ts.id);
+    }
+
+    sorc.hasAttacked = true;
+    sorc.hasMoved = true;
+    this.refreshUnitVisual(sorc);
+
+    const skel = this.spawnPlayerUnit('skeleton', ts.col, ts.row, false);
+    const pos = this.tileToScreen(ts.col, ts.row);
+    gameAudio.playSfx('buff', 1.0);
+    gameHaptics.medium();
+    this.spawnBurst(pos.x, pos.y, 0xa855f7, 16);
+    this.spawnFloatingText(pos.x, pos.y - 22, '💀 SKELETON RAISED!', '#d8b4fe');
+    this.clearSelection();
+    this.selectUnit(skel);
+    return true;
+  }
+
+  private getAdjacentBridgeForSelected(): TileCoord | null {
+    if (!this.selectedUnitId || this.phase !== 'player') return null;
+    const u = this.units.find((x) => x.id === this.selectedUnitId && x.hp > 0);
+    if (!u || u.kind !== 'sapper' || u.hasAttacked) return null;
+    const dirs = [
+      { dc: 0, dr: -1 },
+      { dc: 0, dr: 1 },
+      { dc: -1, dr: 0 },
+      { dc: 1, dr: 0 },
+    ];
+    for (const d of dirs) {
+      const nc = u.col + d.dc;
+      const nr = u.row + d.dr;
+      if (!isInsideGrid(nc, nr)) continue;
+      if (getTerrainAt(nc, nr) === 'bridge' && !this.units.some((o) => o.hp > 0 && o.col === nc && o.row === nr)) {
+        return { col: nc, row: nr };
+      }
+    }
+    return null;
+  }
+
+  public sabotageAdjacentBridge(): boolean {
+    const bridge = this.getAdjacentBridgeForSelected();
+    if (!bridge || this.wood < SABOTAGE_WOOD_COST || !this.selectedUnitId) return false;
+    const sapper = this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0);
+    if (!sapper) return false;
+
+    this.wood -= SABOTAGE_WOOD_COST;
+    sapper.hasAttacked = true;
+    sapper.hasMoved = true;
+    this.refreshUnitVisual(sapper);
+
+    setMapTerrainAt(bridge.col, bridge.row, 'water');
+    this.brokenBridges.push({ col: bridge.col, row: bridge.row, turnsLeft: SABOTAGE_TURNS });
+    const img = this.tileBaseImages[bridge.row]?.[bridge.col];
+    if (img) img.setTexture('tile_water');
+
+    const pos = this.tileToScreen(bridge.col, bridge.row);
+    gameAudio.playSfx('barrel_smash', 1.0);
+    gameHaptics.heavy();
+    this.spawnBurst(pos.x, pos.y, 0x38bdf8, 18);
+    this.spawnFloatingText(pos.x, pos.y - 22, `BRIDGE SABOTAGED (${SABOTAGE_TURNS}T)!`, '#fbbf24');
+    this.clearSelection();
+    this.emitHud();
+    return true;
   }
 
   public upgradeTower(towerId: string): boolean {
@@ -4441,26 +4889,35 @@ export class BattleScene extends Phaser.Scene {
     if (!isEraAtLeast(this.era, bp.minEra)) return false;
     if (this.gold < bp.cost) return false;
 
-    const openTiles = getAdjacentRecruitTiles(
-      this.units,
-      this.barrels,
-      this.towers,
-      this.barricades,
-      this.wonder
-    );
-    if (openTiles.length === 0) {
+    const recruitOrigin =
+      this.activeMenu?.type === 'recruit' && this.activeMenu.origin ? this.activeMenu.origin : null;
+    let spawnTile: TileCoord | null = null;
+    if (recruitOrigin) {
+      spawnTile = this.getFreeAdjacentTile(recruitOrigin.col, recruitOrigin.row);
+    } else {
+      const openTiles = getAdjacentRecruitTiles(
+        this.units,
+        this.barrels,
+        this.towers,
+        this.barricades,
+        this.wonder
+      );
+      spawnTile = openTiles[0] ?? null;
+    }
+    if (!spawnTile) {
       this.infoTitle = 'NO EMPTY ADJACENT TILE';
-      this.infoSub = 'Move a unit away from the Citadel to make space for recruitment.';
+      this.infoSub = 'Move a unit away to make space for recruitment.';
       this.emitHud();
       return false;
     }
 
-    const spawnTile = openTiles[0];
     this.gold -= bp.cost;
     this.activeMenu = null;
     this.selectedTile = null;
 
     const newUnit = this.spawnPlayerUnit(kind, spawnTile.col, spawnTile.row, true);
+    this.redrawFogOfWar();
+    gameHaptics.medium();
     this.selectUnit(newUnit);
     return true;
   }
@@ -4619,6 +5076,29 @@ export class BattleScene extends Phaser.Scene {
     unit.col = destCol;
     unit.row = destRow;
     unit.hasMoved = true;
+    unit.movedTilesThisTurn = manhattan({ col: fromCol, row: fromRow }, { col: destCol, row: destRow });
+    gameHaptics.light();
+
+    // Capture Enemy Forward Camp -> converts into Player Forward Barracks!
+    const enemyCamp = this.barracks.find(
+      (b) => b.hp > 0 && b.owner === 'enemy' && b.col === destCol && b.row === destRow
+    );
+    if (enemyCamp) {
+      enemyCamp.owner = 'player';
+      enemyCamp.name = 'Captured Barracks';
+      const bv = this.barracksVisuals.get(enemyCamp.id);
+      if (bv) {
+        bv.sprite.setTexture('barracks');
+        bv.tag.setText('BARRACKS').setColor('#93c5fd');
+      }
+      const cPos = this.tileToScreen(destCol, destRow);
+      gameAudio.playSfx('capture', 1.0);
+      gameHaptics.success();
+      this.spawnBurst(cPos.x, cPos.y, 0x3b82f6, 18);
+      this.spawnFloatingText(cPos.x, cPos.y - 26, 'CAMP CAPTURED! BARRACKS!', '#93c5fd');
+    }
+
+    this.redrawFogOfWar();
     this.undoHistory.push({
       unitId: unit.id,
       fromCol,
@@ -4924,7 +5404,7 @@ export class BattleScene extends Phaser.Scene {
 
     const fromPos = this.tileToScreen(attacker.col, attacker.row);
     const toPos = this.tileToScreen(target.col, target.row);
-    const isRanged = attacker.kind === 'archer';
+    const isRanged = attacker.kind === 'archer' || attacker.kind === 'sorceress';
 
     const finishImpact = () => {
       if (target.type === 'barrel') {
@@ -5140,9 +5620,50 @@ export class BattleScene extends Phaser.Scene {
       this.spawnFloatingText(pos.x, pos.y - 28, '🔥 BURNING!', '#fb923c', 120);
     }
 
-    // War Elephant knockback on melee hit
-    if (attacker.kind === 'war_elephant' && defender.hp > 0) {
+    const isFlanked = attacker.faction === 'player' && isFlankedByPlayer(defender, this.units);
+    const isCharge = attacker.kind === 'cavalry' && (attacker.movedTilesThisTurn ?? 0) >= 2;
+    const isAntiAir = Boolean(defender.isFlying) && (attacker.kind === 'archer' || attacker.kind === 'sorceress');
+    if (isFlanked || isCharge || isAntiAir) {
+      const dPos = this.tileToScreen(defender.col, defender.row);
+      const tag = isAntiAir ? 'ANTI-AIR +40%!' : isCharge ? 'CHARGE +35%!' : 'FLANK +25%!';
+      this.spawnFloatingText(dPos.x, dPos.y - 34, tag, '#fde047', 60);
+    }
+
+    // War Elephant knockback on melee hit (Phalanx Hoplites resist knockback)
+    if (attacker.kind === 'war_elephant' && defender.hp > 0 && !defender.inPhalanx) {
       this.applyElephantKnockback(attacker, defender);
+    }
+
+    // Ancient Empires Melee Counter-Attack (40% ATK if surviving adjacent melee enemy)
+    if (
+      attacker.faction === 'player' &&
+      attacker.hp > 0 &&
+      defender.hp > 0 &&
+      attacker.attackRange === 1 &&
+      defender.attackRange === 1 &&
+      !defender.isFlying &&
+      manhattan({ col: attacker.col, row: attacker.row }, { col: defender.col, row: defender.row }) === 1
+    ) {
+      const counterRaw = Math.max(1, Math.round(defender.atk * COUNTER_ATTACK_MULT));
+      const cRes = computeDamageFromPower(
+        counterRaw,
+        attacker.col,
+        attacker.row,
+        attacker.armour,
+        true,
+        attacker.inPhalanx ? 0.65 : 1
+      );
+      this.applyDamageToUnit(
+        attacker,
+        cRes.damage,
+        false,
+        cRes.reducedByForest,
+        cRes.reducedByArmour,
+        false,
+        defender,
+        false,
+        Boolean(attacker.inPhalanx)
+      );
     }
   }
 
@@ -5220,6 +5741,10 @@ export class BattleScene extends Phaser.Scene {
         this.commanderLastXp = defender.xp ?? 0;
         gameHaptics.heavy();
         this.redrawCommanderAura();
+      }
+      // Ancient Empires Tombstone: non-boss, non-skeleton units leave a Tombstone for 2 turns
+      if (!defender.isBoss && defender.kind !== 'skeleton' && !defender.isFlying) {
+        this.spawnTombstoneAt(defender.col, defender.row);
       }
     } else {
       this.refreshUnitVisual(defender);
@@ -5480,9 +6005,14 @@ export class BattleScene extends Phaser.Scene {
     const baseShots =
       tower.kind === 'ballista' && this.activeBonusCards.includes('twin_bolts') ? 2 : 1;
     const maxShots = baseShots + (tower.garrisonedUnit ? 1 : 0);
-    const effectiveTowerAtk = tower.garrisonedUnit
+    const baseTowerAtk = tower.garrisonedUnit
       ? Math.round(tower.atk * (1 + GARRISON_ATK_BONUS))
       : tower.atk;
+    const isAntiAirShot =
+      Boolean(target.isFlying) && (tower.kind === 'watchtower' || tower.kind === 'ballista');
+    const effectiveTowerAtk = isAntiAirShot
+      ? Math.round(baseTowerAtk * (1 + ANTI_AIR_ATK_BONUS))
+      : baseTowerAtk;
     const fromPos = this.tileToScreen(tower.col, tower.row);
     const toPos = this.tileToScreen(target.col, target.row);
     const projStyle: ProjectileStyle =
@@ -6038,6 +6568,7 @@ export class BattleScene extends Phaser.Scene {
       if (u.faction === 'player') {
         u.hasMoved = false;
         u.hasAttacked = false;
+        u.movedTilesThisTurn = 0;
         if (u.atkBuffTurns > 0) {
           u.atkBuffTurns -= 1;
           if (u.atkBuffTurns === 0) u.atkBuff = 0;
@@ -6074,6 +6605,34 @@ export class BattleScene extends Phaser.Scene {
         gu.hp = Math.min(gu.maxHp, gu.hp + GARRISON_HEAL_AMOUNT);
       }
     }
+
+    // Tick down Tombstones (expire after 2 turns)
+    for (let i = this.tombstones.length - 1; i >= 0; i--) {
+      this.tombstones[i].turnsLeft -= 1;
+      if (this.tombstones[i].turnsLeft <= 0) {
+        const [expired] = this.tombstones.splice(i, 1);
+        const tv = this.tombstoneVisuals.get(expired.id);
+        if (tv) {
+          tv.container.destroy();
+          this.tombstoneVisuals.delete(expired.id);
+        }
+      }
+    }
+
+    // Tick down Sabotaged Bridges (auto-rebuild after 3 turns)
+    for (let i = this.brokenBridges.length - 1; i >= 0; i--) {
+      this.brokenBridges[i].turnsLeft -= 1;
+      if (this.brokenBridges[i].turnsLeft <= 0) {
+        const [rb] = this.brokenBridges.splice(i, 1);
+        setMapTerrainAt(rb.col, rb.row, 'bridge');
+        const img = this.tileBaseImages[rb.row]?.[rb.col];
+        if (img) img.setTexture('tile_bridge');
+        const bPos = this.tileToScreen(rb.col, rb.row);
+        this.spawnFloatingText(bPos.x, bPos.y - 16, 'BRIDGE REBUILT', '#cbd5e1');
+      }
+    }
+
+    this.redrawFogOfWar();
 
     // Dynamic Weather: cycle between Clear and Rain every 4 turns (Turns 1-4 Clear, 5-8 Rain, 9-12 Clear...)
     const notes: string[] = [];
@@ -6141,6 +6700,15 @@ export class BattleScene extends Phaser.Scene {
 
   private spawnNextWave(isInitial: boolean): void {
     if (!this.endlessMode && this.wave >= this.targetMaxWaves) return;
+    // Defenders of the Gates: +10% Gold Interest (capped at +25G) between waves
+    if (!isInitial && this.wave >= 1) {
+      const interest = Math.min(GOLD_INTEREST_CAP, Math.floor(this.gold * GOLD_INTEREST_RATE));
+      if (interest > 0) {
+        this.gold += interest;
+        const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
+        this.spawnFloatingText(cPos.x, cPos.y - 54, `+${interest}G INTEREST!`, '#fde047', 120);
+      }
+    }
     this.wave += 1;
     if (this.wave > this.bestWave) {
       this.bestWave = writeBestWave(this.wave);
@@ -6499,6 +7067,21 @@ export class BattleScene extends Phaser.Scene {
           this.barricades,
           this.wonder
         ).length > 0,
+      showPhalanxBtn: Boolean(
+        this.selectedUnitId &&
+          this.phase === 'player' &&
+          this.units.some((u) => u.id === this.selectedUnitId && u.kind === 'hoplite' && u.hp > 0)
+      ),
+      isSelectedInPhalanx: Boolean(
+        this.selectedUnitId &&
+          this.units.find((u) => u.id === this.selectedUnitId)?.inPhalanx
+      ),
+      showRaiseSkeletonBtn: this.getAdjacentTombstoneForSelected() !== null,
+      showSabotageBtn: this.getAdjacentBridgeForSelected() !== null,
+      canAffordSabotage: this.wood >= SABOTAGE_WOOD_COST,
+      fogOfWar: this.fogOfWar,
+      barracksGoldCost: BARRACKS_GOLD_COST,
+      barracksWoodCost: BARRACKS_WOOD_COST,
       ownedCapturePoints,
       totalCapturePoints: this.capturePoints.length,
       canUndo: this.canUndoMove(),

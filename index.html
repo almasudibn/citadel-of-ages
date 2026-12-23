@@ -242,6 +242,107 @@
       color: var(--gold);
     }
 
+    #minimap-panel {
+      position: fixed;
+      left: max(8px, env(safe-area-inset-left));
+      top: max(74px, calc(env(safe-area-inset-top) + 72px));
+      z-index: 12;
+      pointer-events: auto;
+      background: rgba(16, 13, 10, 0.9);
+      border: 2px solid var(--panel-highlight);
+      border-radius: 7px;
+      padding: 4px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+    }
+
+    #minimap-canvas {
+      width: 112px;
+      height: 112px;
+      display: block;
+      border-radius: 4px;
+      border: 1px solid var(--panel-border);
+      cursor: pointer;
+      image-rendering: pixelated;
+    }
+
+    .minimap-hint {
+      font-size: 8px;
+      color: var(--text-muted);
+      letter-spacing: 0.4px;
+    }
+
+    .fog-toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      padding: 5px 8px;
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(140, 109, 70, 0.45);
+      border-radius: 5px;
+      font-size: 10px;
+      color: var(--text-main);
+    }
+
+    .fog-toggle-btn {
+      padding: 3px 10px;
+      border-radius: 4px;
+      border: 1.5px solid var(--panel-border);
+      background: #2b221a;
+      color: var(--text-muted);
+      font-family: 'Silkscreen', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .fog-toggle-btn.active {
+      background: #1e3a5f;
+      border-color: #7dd3fc;
+      color: #e0f2fe;
+    }
+
+    .game-btn.phalanx-btn {
+      background: #1e3a8a;
+      border-color: #93c5fd;
+      color: #eff6ff;
+      min-height: 38px;
+      padding: 4px 9px;
+      font-size: 10.5px;
+      flex-shrink: 0;
+    }
+
+    .game-btn.phalanx-btn.active {
+      background: #0284c7;
+      border-color: #fef08a;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+    }
+
+    .game-btn.raise-btn {
+      background: #581c87;
+      border-color: #d8b4fe;
+      color: #faf5ff;
+      min-height: 38px;
+      padding: 4px 9px;
+      font-size: 10.5px;
+      flex-shrink: 0;
+    }
+
+    .game-btn.sabotage-btn {
+      background: #9a3412;
+      border-color: #fdba74;
+      color: #fff7ed;
+      min-height: 38px;
+      padding: 4px 9px;
+      font-size: 10.5px;
+      flex-shrink: 0;
+    }
+
     .zoom-btn:active {
       transform: scale(0.94);
       border-color: var(--panel-highlight);
@@ -2487,6 +2588,7 @@
               <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" shape-rendering="crispEdges"><path d="M2 6h3l4-3v10l-4-3H2V6z" fill="currentColor" /><rect x="11" y="5" width="1.5" height="6" fill="currentColor" /><rect x="13.5" y="3.5" width="1.5" height="9" fill="currentColor" /></svg>
               <span>SFX</span>
             </button>
+            <button id="btn-pause-menu" class="audio-btn" type="button" aria-label="Pause Menu" title="Pause Menu">☰</button>
           </div>
         </div>
       </div>
@@ -2516,11 +2618,18 @@
       </div>
     </div>
 
-    <!-- Floating Zoom Controls -->
+    <!-- Floating Camera Zoom & Mini-Map Controls -->
     <div id="zoom-controls" role="toolbar" aria-label="Map Zoom Controls">
       <button id="btn-zoom-in" class="zoom-btn" type="button" aria-label="Zoom In" title="Zoom In">+</button>
       <button id="btn-zoom-fit" class="zoom-btn zoom-fit-btn" type="button" aria-label="Toggle Fit or Full Screen Map" title="Toggle Fit / Fill Map">FIT</button>
       <button id="btn-zoom-out" class="zoom-btn" type="button" aria-label="Zoom Out" title="Zoom Out">−</button>
+      <button id="btn-minimap-toggle" class="zoom-btn zoom-fit-btn" type="button" aria-label="Toggle Mini-Map" title="Toggle Mini-Map">MAP</button>
+    </div>
+
+    <!-- Interactive Tap-to-Jump Mini-Map -->
+    <div id="minimap-panel" class="hud-hidden" role="region" aria-label="Interactive Mini-Map">
+      <canvas id="minimap-canvas" width="112" height="112"></canvas>
+      <span class="minimap-hint">TAP TO JUMP</span>
     </div>
 
     <div id="bottom-stack">
@@ -2543,6 +2652,9 @@
           <div class="info-actions">
             <button id="btn-repair" class="game-btn repair-btn hud-hidden" type="button">REPAIR (15W)</button>
             <button id="btn-trap" class="game-btn trap-btn hud-hidden" type="button">TRAP (15W)</button>
+            <button id="btn-sabotage" class="game-btn sabotage-btn hud-hidden" type="button">💣 SABOTAGE</button>
+            <button id="btn-phalanx" class="game-btn phalanx-btn hud-hidden" type="button">🛡 PHALANX</button>
+            <button id="btn-raise" class="game-btn raise-btn hud-hidden" type="button">💀 RAISE</button>
             <button id="btn-garrison" class="game-btn garrison-btn hud-hidden" type="button">🛡 GARRISON</button>
             <button id="btn-rally" class="game-btn rally-btn hud-hidden" type="button">★ RALLY CRY</button>
           </div>
@@ -2670,6 +2782,10 @@
               <span class="setup-hint" id="difficulty-hint">Balanced challenge</span>
             </div>
             <div class="difficulty-pills" id="difficulty-pills" role="radiogroup" aria-label="Select Difficulty"></div>
+            <div class="fog-toggle-row">
+              <span>FOG OF WAR (SCOUTING)</span>
+              <button id="btn-fog-toggle" class="fog-toggle-btn" type="button" aria-pressed="false">OFF</button>
+            </div>
           </div>
         </div>
       </div>
@@ -2688,6 +2804,19 @@
             <span class="meta-nav-sub" id="btn-legends-sub">0 MEDALS • 0/5</span>
           </button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game Pause Menu Overlay -->
+  <div id="pause-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="Pause Menu">
+    <div class="overlay-card" style="width: min(88vw, 360px);">
+      <h2 class="overlay-title">BATTLE PAUSED</h2>
+      <p class="overlay-subtitle">Progress auto-saves every turn.</p>
+      <div class="end-cta-group">
+        <button id="btn-pause-resume" class="cta-btn" type="button">RESUME BATTLE</button>
+        <button id="btn-pause-restart" class="cta-btn secondary-btn" type="button">RESTART BATTLE</button>
+        <button id="btn-pause-menu-home" class="cta-btn secondary-btn" type="button">SAVE &amp; MAIN MENU</button>
       </div>
     </div>
   </div>

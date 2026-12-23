@@ -1,7 +1,11 @@
 import {
+  ANTI_AIR_ATK_BONUS,
+  CAVALRY_CHARGE_BONUS,
   CITADEL_POS,
   COMMANDER_AURA_BONUS,
+  FLANKING_ATK_BONUS,
   GRID_SIZE,
+  PHALANX_DEF_BONUS,
   RAIN_MELEE_ATK_BONUS,
   RALLY_CRY_ATK_BONUS,
   TERRAIN_INFO,
@@ -120,10 +124,25 @@ export function getTowerEffectiveRange(tower: TowerData, weather: WeatherType = 
   return range;
 }
 
+export function isFlankedByPlayer(target: UnitData, units: UnitData[]): boolean {
+  if (target.faction !== 'enemy' || target.hp <= 0) return false;
+  let adjCount = 0;
+  for (const u of units) {
+    if (u.hp > 0 && u.faction === 'player') {
+      if (chebyshev({ col: u.col, row: u.row }, { col: target.col, row: target.row }) === 1) {
+        adjCount += 1;
+        if (adjCount >= 2) return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function getEffectiveAttackPower(
   unit: UnitData,
   units?: UnitData[],
-  weather: WeatherType = 'clear'
+  weather: WeatherType = 'clear',
+  target?: UnitData
 ): number {
   if (unit.atk <= 0) return 0;
   let base = unit.atk + (unit.atkBuffTurns > 0 ? unit.atkBuff : 0);
@@ -135,6 +154,18 @@ export function getEffectiveAttackPower(
   }
   if (weather === 'rain' && isPlayerMeleeUnit(unit)) {
     base = Math.round(base * (1 + RAIN_MELEE_ATK_BONUS));
+  }
+  // 0 A.D. Cavalry Charge (+35% ATK after moving 2+ tiles this turn)
+  if (unit.kind === 'cavalry' && (unit.movedTilesThisTurn ?? 0) >= 2) {
+    base = Math.round(base * (1 + CAVALRY_CHARGE_BONUS));
+  }
+  // Flanking Bonus (+25% ATK when 2+ allied units surround the target)
+  if (target && units && unit.faction === 'player' && isFlankedByPlayer(target, units)) {
+    base = Math.round(base * (1 + FLANKING_ATK_BONUS));
+  }
+  // Defenders of the Gates Anti-Air (+40% ATK for Archers/Sorceress vs flying Sky Raiders)
+  if (target?.isFlying && (unit.kind === 'archer' || unit.kind === 'sorceress')) {
+    base = Math.round(base * (1 + ANTI_AIR_ATK_BONUS));
   }
   return base;
 }
@@ -194,7 +225,7 @@ export function computeDamage(
   playerFaction?: PlayerFactionId,
   weather: WeatherType = 'clear'
 ): DamageResult {
-  const raw = getEffectiveAttackPower(attacker, allUnits, weather);
+  const raw = getEffectiveAttackPower(attacker, allUnits, weather, defender);
   let extraDefMult = 1;
   let reducedByAura = false;
   let reducedByPhalanx = false;
@@ -204,6 +235,10 @@ export function computeDamage(
     if (isAdjacentToCommander(defender, allUnits)) {
       extraDefMult *= 1 - COMMANDER_AURA_BONUS;
       reducedByAura = true;
+    }
+    if (defender.inPhalanx) {
+      extraDefMult *= 1 - PHALANX_DEF_BONUS; // +35% Defence (Shield Wall / Phalanx stance)
+      reducedByPhalanx = true;
     }
     if (defender.kind === 'hoplite' && hasAdjacentAlly(defender, allUnits)) {
       if (playerFaction === 'greece') {
@@ -323,7 +358,8 @@ export function getReachableTiles(
 ): TileCoord[] {
   if (unit.hasMoved || unit.hasAttacked) return [];
 
-  const maxSteps = unit.moveRange + bonusMoveRange;
+  const phalanxPenalty = unit.inPhalanx ? -1 : 0;
+  const maxSteps = Math.max(1, unit.moveRange + bonusMoveRange + phalanxPenalty);
 
   // 0 = empty, 1 = friendly unit / barricade (pass-through), 2 = enemy unit
   const unitOcc = new Uint8Array(getCellCount());
@@ -424,6 +460,8 @@ export function getAttackTargets(
 
   for (const other of units) {
     if (other.hp <= 0 || other.faction === unit.faction) continue;
+    // Melee ground units cannot hit flying enemies (Sky Raiders) — requires ranged / Anti-Air!
+    if (other.isFlying && unit.attackRange <= 1 && !unit.isFlying) continue;
     if (manhattan({ col: unit.col, row: unit.row }, { col: other.col, row: other.row }) <= range) {
       targets.push({ type: 'unit', id: other.id, col: other.col, row: other.row });
     }
@@ -499,22 +537,31 @@ export function findClosestEnemyForTower(
   weather: WeatherType = 'clear'
 ): UnitData | null {
   const range = getTowerEffectiveRange(tower, weather);
-  let best: UnitData | null = null;
-  let bestDist = Infinity;
-  let bestCitadelDist = Infinity;
+  const priority = tower.targetPriority ?? 'closest';
+  const candidates: UnitData[] = [];
 
   for (const u of units) {
     if (u.hp <= 0 || u.faction !== 'enemy') continue;
     const dist = manhattan({ col: tower.col, row: tower.row }, { col: u.col, row: u.row });
-    if (dist > range) continue;
-    const cDist = manhattan({ col: u.col, row: u.row }, CITADEL_POS);
-    if (dist < bestDist || (dist === bestDist && cDist < bestCitadelDist)) {
-      best = u;
-      bestDist = dist;
-      bestCitadelDist = cDist;
-    }
+    if (dist <= range) candidates.push(u);
   }
-  return best;
+  if (candidates.length === 0) return null;
+
+  candidates.sort((a, b) => {
+    if (priority === 'lowest_hp') {
+      if (a.hp !== b.hp) return a.hp - b.hp;
+    } else if (priority === 'boss_siege') {
+      const scoreA = (a.isBoss ? 100 : 0) + (a.isFlying ? 50 : 0) + (a.citadelDamageMult > 1 ? 40 : 0) + (a.kind === 'enemy_shaman' ? 30 : 0);
+      const scoreB = (b.isBoss ? 100 : 0) + (b.isFlying ? 50 : 0) + (b.citadelDamageMult > 1 ? 40 : 0) + (b.kind === 'enemy_shaman' ? 30 : 0);
+      if (scoreA !== scoreB) return scoreB - scoreA;
+    }
+    const dA = manhattan({ col: tower.col, row: tower.row }, { col: a.col, row: a.row });
+    const dB = manhattan({ col: tower.col, row: tower.row }, { col: b.col, row: b.row });
+    if (dA !== dB) return dA - dB;
+    return manhattan({ col: a.col, row: a.row }, CITADEL_POS) - manhattan({ col: b.col, row: b.row }, CITADEL_POS);
+  });
+
+  return candidates[0];
 }
 
 /**
@@ -712,7 +759,7 @@ export function chooseEnemyMove(
       const nc = curCol + d.col;
       const nr = curRow + d.row;
       if (!isInsideGrid(nc, nr)) continue;
-      if (!isTilePassable(nc, nr)) continue;
+      if (!enemy.isFlying && !isTilePassable(nc, nr)) continue;
       const nIdx = cellIndex(nc, nr);
       if (settled[nIdx] !== 0 || barrelMask[nIdx] !== 0) continue;
 
@@ -800,14 +847,14 @@ export function chooseEnemyMove(
       const nr = curRow + d.row;
       if (!isInsideGrid(nc, nr)) continue;
       if (isCitadelTile(nc, nr)) continue;
-      if (!isTilePassable(nc, nr)) continue;
+      if (!enemy.isFlying && !isTilePassable(nc, nr)) continue;
 
       const nIdx = cellIndex(nc, nr);
       if (
         barrelMask[nIdx] !== 0 ||
         towerMask[nIdx] !== 0 ||
         playerMask[nIdx] !== 0 ||
-        barricadeMask[nIdx] !== 0
+        (!enemy.isFlying && barricadeMask[nIdx] !== 0)
       ) {
         continue;
       }

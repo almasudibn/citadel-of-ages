@@ -99,6 +99,21 @@ export const TOWER_UPGRADE_HP_BONUS = 30;
 export const COMMANDER_REVIVE_BASE_GOLD = 60;
 export const COMMANDER_REVIVE_STEP_GOLD = 30;
 
+// Grand Expansion Constants (Counter-Attack, Flanking, Formations, Anti-Air, Interest, Tombstones, Barracks, Sabotage)
+export const FLANKING_ATK_BONUS = 0.25;
+export const COUNTER_ATTACK_MULT = 0.4;
+export const CAVALRY_CHARGE_BONUS = 0.35;
+export const PHALANX_DEF_BONUS = 0.35;
+export const ANTI_AIR_ATK_BONUS = 0.4;
+export const GOLD_INTEREST_RATE = 0.1;
+export const GOLD_INTEREST_CAP = 25;
+export const BARRACKS_GOLD_COST = 65;
+export const BARRACKS_WOOD_COST = 45;
+export const BARRACKS_MAX_HP = 90;
+export const SABOTAGE_WOOD_COST = 15;
+export const SABOTAGE_TURNS = 3;
+export const TOMBSTONE_TURNS = 2;
+
 export let CITADEL_POS: TileCoord = { col: 4, row: 9 };
 
 export interface BonusCardConfig {
@@ -453,6 +468,7 @@ export interface MapConfig {
   initialBarrels: BarrelPlacement[];
   capturePoints: CapturePointSpec[];
   ancientRuins: TileCoord[];
+  enemyCamps?: TileCoord[];
 }
 
 const CHAR_TO_TERRAIN: Record<string, TerrainType> = {
@@ -755,6 +771,18 @@ function buildLargeMapConfig(opts: {
     initialBarrels.push({ col: c, row: r, lootType: lc.t, lootAmount: lc.a });
   }
 
+  // Enemy Forward Camps on larger maps (capturable into player Forward Barracks!)
+  const enemyCamps: TileCoord[] = [];
+  if (N >= 14 && opts.lanes.length > 0) {
+    const campRow = Math.max(2, Math.floor(N * 0.24));
+    for (let i = 0; i < Math.min(2, opts.lanes.length); i++) {
+      const c = opts.lanes[i];
+      const safeR = grid[campRow][c] === 'water' ? Math.max(2, campRow - 1) : campRow;
+      grid[safeR][c] = 'road';
+      enemyCamps.push({ col: c, row: safeR });
+    }
+  }
+
   const rawMap = grid.map((row) =>
     row
       .map((t) =>
@@ -791,6 +819,7 @@ function buildLargeMapConfig(opts: {
     initialBarrels,
     capturePoints,
     ancientRuins,
+    enemyCamps,
   };
 }
 
@@ -1154,6 +1183,15 @@ export function isTilePassable(col: number, row: number): boolean {
   return TERRAIN_INFO[MAPS[activeMapId].grid[row][col]].passable;
 }
 
+export function setMapTerrainAt(col: number, row: number, terrain: TerrainType): void {
+  if (row < 0 || row >= GRID_SIZE || col < 0 || col >= GRID_SIZE) return;
+  MAPS[activeMapId].grid[row][col] = terrain;
+}
+
+export function restoreActiveMapTerrain(): void {
+  MAPS[activeMapId].grid = parseRawMap(MAPS[activeMapId].rawMap);
+}
+
 export function getResourceTileAt(col: number, row: number): ResourceTileData | undefined {
   return MAPS[activeMapId].resourceTiles.find((r) => r.col === col && r.row === row);
 }
@@ -1179,6 +1217,7 @@ export const RECRUITABLE_UNIT_ORDER: PlayerUnitKind[] = [
   'archer',
   'priestess',
   'sapper',
+  'sorceress',
   'cavalry',
   'war_elephant',
 ];
@@ -1282,6 +1321,34 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     textureKey: 'war_elephant',
     iconPath: 'assets/sprites/war_elephant.png',
     shortDesc: 'HP 95 • ATK 24 • Knockback',
+  },
+  sorceress: {
+    kind: 'sorceress',
+    name: 'Sorceress',
+    maxHp: 30,
+    atk: 13,
+    moveRange: 2,
+    attackRange: 2,
+    cost: 65,
+    minEra: 'bronze',
+    recruitable: true,
+    textureKey: 'sorceress',
+    iconPath: 'assets/sprites/sorceress.png',
+    shortDesc: 'HP 30 • RNG 2 • Raise Skeleton',
+  },
+  skeleton: {
+    kind: 'skeleton',
+    name: 'Skeleton',
+    maxHp: 24,
+    atk: 11,
+    moveRange: 2,
+    attackRange: 1,
+    cost: 0,
+    minEra: 'bronze',
+    recruitable: false,
+    textureKey: 'skeleton',
+    iconPath: 'assets/sprites/skeleton.png',
+    shortDesc: 'Summoned Undead Warrior',
   },
 };
 
@@ -1418,18 +1485,20 @@ export function getWaveSpecs(waveNum: number): WaveSpawnSpec[] {
     return specs;
   }
 
-  // Wave 5 Mini-Boss: Raider Warlord + escort
+  // Wave 5 Mini-Boss: Raider Warlord + escort + Sky Raider
   if (waveNum === 5) {
     specs.push({ kind: 'raider_warlord', hpBonus: 0, atkBonus: 0 });
+    specs.push({ kind: 'sky_raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     specs.push({ kind: 'armoured_swordsman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     specs.push({ kind: 'raider_cavalry', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     specs.push({ kind: 'enemy_archer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     return specs;
   }
 
-  // Wave 10 Final Boss: Siege Warlord + elite escort
+  // Wave 10 Final Boss: Siege Warlord + elite escort + Sky Raiders
   if (waveNum === 10) {
     specs.push({ kind: 'siege_warlord', hpBonus: 0, atkBonus: 0 });
+    specs.push({ kind: 'sky_raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     specs.push({ kind: 'battering_ram', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     specs.push({ kind: 'armoured_swordsman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     specs.push({ kind: 'raider_cavalry', hpBonus: baseHpScale, atkBonus: baseAtkScale });
@@ -1546,6 +1615,7 @@ export const ENEMY_BASE_STATS: Record<
     citadelDamageMult: number;
     goldReward: number;
     isBoss?: boolean;
+    isFlying?: boolean;
     textureKey: string;
   }
 > = {
@@ -1592,6 +1662,18 @@ export const ENEMY_BASE_STATS: Record<
     citadelDamageMult: 1.1,
     goldReward: 22,
     textureKey: 'raider_cavalry',
+  },
+  sky_raider: {
+    name: 'Sky Raider',
+    maxHp: 28,
+    atk: 11,
+    moveRange: 3,
+    attackRange: 1,
+    armour: 0,
+    citadelDamageMult: 1.15,
+    goldReward: 24,
+    isFlying: true,
+    textureKey: 'sky_raider',
   },
   enemy_shaman: {
     name: 'Enemy Shaman',
