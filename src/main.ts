@@ -8,6 +8,8 @@ import {
   DIFFICULTY_ORDER,
   DOCTRINE_CHOICES,
   ENEMY_BASE_STATS,
+  ENEMY_FACTIONS,
+  ENEMY_FACTION_ORDER,
   ERA_CONFIG,
   MAPS,
   MAP_ORDER,
@@ -28,7 +30,9 @@ import {
   BonusCardId,
   CommanderCalloutPayload,
   DifficultyId,
+  EnemyFactionId,
   EraDoctrine,
+  GameMode,
   HudSnapshot,
   MapId,
   MetaUpgradeId,
@@ -167,9 +171,20 @@ async function boot(): Promise<void> {
   const hudPhase = $('hud-phase');
   const infoStrip = $('info-strip');
 
+  const titleRank = $('title-rank');
   const titleBestWave = $('title-best-wave');
   const titleMedals = $('title-medals');
+  const homeMapPreview = $('home-map-preview') as HTMLCanvasElement;
+  const homeMapCtx = homeMapPreview.getContext('2d');
+  const homeMapName = $('home-map-name');
+  const homeMapSub = $('home-map-sub');
+  const btnSaveHistory = $('btn-save-history') as HTMLButtonElement;
+  const savesOverlay = $('saves-overlay');
+  const savesListEl = $('saves-list');
+  const btnSavesClose = $('btn-saves-close') as HTMLButtonElement;
   const factionCardsEl = $('faction-cards');
+  const enemyFactionPillsEl = $('enemy-faction-pills');
+  const modePillsEl = $('mode-pills');
   const mapCardsEl = $('map-cards');
   const difficultyPillsEl = $('difficulty-pills');
   const difficultyHintEl = $('difficulty-hint');
@@ -306,10 +321,10 @@ async function boot(): Promise<void> {
     btn.style.setProperty('--fac-primary', cfg.primaryHex);
     btn.style.setProperty('--fac-secondary', cfg.secondaryHex);
     btn.innerHTML = `
-      <span class="faction-swatch" aria-hidden="true"></span>
+      <img src="assets/sprites/${cfg.commanderTextureKey}.png" alt="${cfg.commanderName}" style="width: 30px; height: 30px; image-rendering: pixelated; border-radius: 4px; border: 1.5px solid ${cfg.secondaryHex}; background: ${cfg.primaryHex}; flex-shrink: 0;">
       <span class="faction-info">
-        <span class="faction-name">${cfg.name}</span>
-        <span class="faction-passive">${cfg.passiveShort}</span>
+        <span class="faction-name">${cfg.name} • ${cfg.commanderName}</span>
+        <span class="faction-passive">${cfg.passiveShort} • ★ ${cfg.commanderSkillName}</span>
       </span>
     `;
     btn.addEventListener('click', () => {
@@ -378,12 +393,131 @@ async function boot(): Promise<void> {
     waveButtons.set(wOpt.waves, btn);
   }
 
+  const enemyFacButtons = new Map<EnemyFactionId, HTMLButtonElement>();
+  for (const efid of ENEMY_FACTION_ORDER) {
+    const ef = ENEMY_FACTIONS[efid];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'diff-pill';
+    btn.textContent = ef.shortTag;
+    btn.title = `Battle against ${ef.name}`;
+    btn.addEventListener('click', () => {
+      gameAudio.unlockAudio();
+      gameAudio.playSfx('select', 0.8);
+      battleScene.setBattleSetup({ enemyFaction: efid });
+    });
+    enemyFactionPillsEl.appendChild(btn);
+    enemyFacButtons.set(efid, btn);
+  }
+
+  const modeButtons = new Map<GameMode, HTMLButtonElement>();
+  const modeDefs: Array<{ id: GameMode; label: string; title: string }> = [
+    { id: 'defense', label: '🛡 DEFENSE', title: 'Survive all enemy waves' },
+    { id: 'conquest', label: '⚔ CONQUEST', title: 'Destroy the Enemy War Fortress!' },
+  ];
+  for (const md of modeDefs) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'diff-pill';
+    btn.textContent = md.label;
+    btn.title = md.title;
+    btn.addEventListener('click', () => {
+      gameAudio.unlockAudio();
+      gameAudio.playSfx('select', 0.8);
+      battleScene.setBattleSetup({ gameMode: md.id });
+    });
+    modePillsEl.appendChild(btn);
+    modeButtons.set(md.id, btn);
+  }
+
+  function renderHomeMapPreview(mapId: MapId): void {
+    if (!homeMapCtx) return;
+    const m = MAPS[mapId];
+    const N = m.size ?? m.rawMap.length;
+    const W = homeMapPreview.width;
+    const H = homeMapPreview.height;
+    const cw = W / N;
+    const ch = H / N;
+    const grassColor =
+      m.biome === 'desert' ? '#c29b58' : m.biome === 'highland' ? '#6b7d6e' : m.biome === 'volcanic' ? '#3a2d2b' : '#4a6b38';
+    const forestColor =
+      m.biome === 'desert' ? '#2f7d4d' : m.biome === 'volcanic' ? '#57362b' : '#264720';
+    for (let r = 0; r < N; r++) {
+      const line = m.rawMap[r] ?? '';
+      for (let c = 0; c < N; c++) {
+        const chCode = line[c] ?? '.';
+        homeMapCtx.fillStyle =
+          chCode === 'W'
+            ? '#2563eb'
+            : chCode === 'B'
+              ? '#b45309'
+              : chCode === 'R'
+                ? '#a89274'
+                : chCode === 'F'
+                  ? forestColor
+                  : chCode === 'H'
+                    ? '#78716c'
+                    : grassColor;
+        homeMapCtx.fillRect(c * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+      }
+    }
+    for (const cp of m.capturePoints) {
+      homeMapCtx.fillStyle = cp.resourceKind === 'wood' ? '#84cc16' : '#facc15';
+      homeMapCtx.fillRect(cp.col * cw, cp.row * ch, Math.max(3, cw), Math.max(3, ch));
+    }
+    const cit = m.citadelPos ?? { col: Math.floor(N / 2), row: N - 1 };
+    homeMapCtx.fillStyle = '#ffffff';
+    homeMapCtx.fillRect(cit.col * cw - 1, cit.row * ch - 1, Math.max(5, cw + 2), Math.max(5, ch + 2));
+  }
+
   function syncSetupSelectionUI(snap: HudSnapshot): void {
+    titleRank.textContent = `${snap.empireRank.badge} ${snap.empireRank.title}`;
     titleBestWave.textContent =
       snap.bestWave > 0 ? `BEST WAVE: ${snap.bestWave}` : 'BEST WAVE: —';
     titleMedals.textContent = `MEDALS: ${snap.medals}`;
     btnCampaignSub.textContent = `★ ${snap.totalCampaignStars}/15 STARS`;
     btnLegendsSub.textContent = `${snap.medals} MEDALS • ${snap.unlockedAchievementsCount}/5`;
+
+    const m = MAPS[snap.mapId];
+    const sz = m.size ?? m.rawMap.length;
+    homeMapName.textContent = m.name.toUpperCase();
+    homeMapSub.textContent = `${PLAYER_FACTIONS[snap.playerFaction].name} vs ${ENEMY_FACTIONS[snap.enemyFaction].name} • ${snap.gameMode === 'conquest' ? 'Conquest' : 'Defense'} • ${sz}×${sz}`;
+    renderHomeMapPreview(snap.mapId);
+
+    for (const [efid, btn] of enemyFacButtons.entries()) {
+      btn.classList.toggle('selected', efid === snap.enemyFaction);
+    }
+    for (const [gm, btn] of modeButtons.entries()) {
+      btn.classList.toggle('selected', gm === snap.gameMode);
+    }
+
+    const slots = snap.saveSlots ?? [];
+    btnSaveHistory.classList.toggle('hud-hidden', slots.length === 0);
+    btnSaveHistory.textContent = `SAVE HISTORY (${slots.length})`;
+    savesListEl.innerHTML = '';
+    for (const sl of slots) {
+      const row = document.createElement('div');
+      row.className = 'save-slot-row';
+      const dt = new Date(sl.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      row.innerHTML = `
+        <div class="save-slot-info">
+          <span class="save-slot-title">${sl.summary}</span>
+          <span class="save-slot-sub">Turn ${sl.turn} • Saved ${dt}</span>
+        </div>
+        <div class="save-slot-actions">
+          <button type="button" class="save-resume-btn">RESUME</button>
+          <button type="button" class="save-del-btn" title="Delete Save">✕</button>
+        </div>
+      `;
+      row.querySelector('.save-resume-btn')?.addEventListener('click', () => {
+        savesOverlay.classList.add('hud-hidden');
+        battleScene.continueSavedBattle(sl.id);
+      });
+      row.querySelector('.save-del-btn')?.addEventListener('click', () => {
+        battleScene.deleteSavedBattleSlot(sl.id);
+      });
+      savesListEl.appendChild(row);
+    }
 
     for (const [fid, btn] of factionButtons.entries()) {
       const sel = fid === snap.playerFaction;
@@ -739,7 +873,9 @@ async function boot(): Promise<void> {
         ? `build:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.era}:${snap.gold}:${snap.wood}:${snap.towerWoodMult}:${snap.towerGoldMult}:${snap.playerFaction}:${snap.wonderBuilt}`
         : snap.activeMenu.type === 'barricade'
           ? `barricade:${snap.activeMenu.col},${snap.activeMenu.row}:${snap.wood}:${snap.barricadeWoodCost}:${snap.barricadeMaxHp}`
-          : snap.activeMenu.type === 'tower'
+          : snap.activeMenu.type === 'barricade_upgrade'
+            ? `barricade_up:${snap.activeMenu.barricadeId}:${snap.activeMenu.level}:${snap.gold}:${snap.wood}`
+            : snap.activeMenu.type === 'tower'
             ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}:${snap.activeMenu.targetPriority}`
             : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}`;
 
@@ -957,6 +1093,43 @@ async function boot(): Promise<void> {
         battleScene.sellTower(m.towerId);
       });
       ctxOptions.appendChild(sellBtn);
+    } else if (snap.activeMenu.type === 'barricade_upgrade') {
+      const bm = snap.activeMenu;
+      ctxTitle.textContent = `${bm.level >= 2 ? 'STONE GATE' : 'WOODEN BARRICADE'} — HP ${bm.hp}/${bm.maxHp}`;
+      if (bm.level < 2) {
+        const canAfford = snap.wood >= bm.upgradeWoodCost && snap.gold >= bm.upgradeGoldCost;
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'ctx-item';
+        upBtn.disabled = !canAfford;
+        upBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/stone_gate.png" alt="Stone Gate">
+          <div class="ctx-meta">
+            <span class="ctx-name">UPGRADE → STONE GATE</span>
+            <span class="ctx-desc">Fortify to 120 HP &amp; Full Heal</span>
+            <div class="ctx-cost"><span class="cost-wood">${bm.upgradeWoodCost}W</span><span class="cost-gold">${bm.upgradeGoldCost}G</span></div>
+          </div>
+        `;
+        upBtn.addEventListener('click', () => {
+          battleScene.upgradeBarricade(bm.barricadeId);
+        });
+        ctxOptions.appendChild(upBtn);
+      }
+      const sellBtn = document.createElement('button');
+      sellBtn.type = 'button';
+      sellBtn.className = 'ctx-item';
+      sellBtn.innerHTML = `
+        <img class="ctx-icon" src="assets/sprites/wooden_barricade.png" alt="Sell Barricade">
+        <div class="ctx-meta">
+          <span class="ctx-name">DISMANTLE</span>
+          <span class="ctx-desc">Remove roadblock (50% Wood)</span>
+          <div class="ctx-cost"><span class="cost-wood">+${bm.sellWoodRefund}W</span></div>
+        </div>
+      `;
+      sellBtn.addEventListener('click', () => {
+        battleScene.sellBarricade(bm.barricadeId);
+      });
+      ctxOptions.appendChild(sellBtn);
     } else if (snap.activeMenu.type === 'recruit') {
       const srcName = snap.activeMenu.sourceName
         ? snap.activeMenu.sourceName.toUpperCase()
@@ -972,10 +1145,10 @@ async function boot(): Promise<void> {
         revBtn.className = 'ctx-item wonder-item';
         revBtn.disabled = !snap.canReviveCommander;
         revBtn.innerHTML = `
-          <img class="ctx-icon" src="assets/sprites/commander.png" alt="Revive Commander">
+          <img class="ctx-icon" src="assets/sprites/${PLAYER_FACTIONS[snap.playerFaction].commanderTextureKey}.png" alt="Revive Commander">
           <div class="ctx-meta">
-            <span class="ctx-name">REVIVE COMMANDER</span>
-            <span class="ctx-desc">Restores Commander & Aura</span>
+            <span class="ctx-name">REVIVE ${PLAYER_FACTIONS[snap.playerFaction].commanderName.toUpperCase()}</span>
+            <span class="ctx-desc">Restores Commander &amp; Aura</span>
             <div class="ctx-cost"><span class="cost-gold">${snap.reviveCommanderCost}G</span></div>
           </div>
         `;
@@ -1005,13 +1178,20 @@ async function boot(): Promise<void> {
         btn.disabled = !unlocked || !canAfford || !snap.hasRecruitSpace;
 
         const costHtml = unlocked
-          ? `<span class="cost-gold">${bp.cost} GOLD</span>`
-          : `<span class="cost-lock">${ERA_CONFIG[bp.minEra].label}</span>`;
+          ? `<span class="cost-gold">${effectiveCost} GOLD</span>`
+          : `<span class="cost-lock">${ERA_CONFIG[effectiveMinEra].label}</span>`;
+        const facCfg = PLAYER_FACTIONS[snap.playerFaction];
+        const unitLabel =
+          kind === 'mobile_catapult'
+            ? facCfg.mobileCatapultName
+            : kind === 'sky_guardian'
+              ? facCfg.skyGuardianName
+              : bp.name;
 
         btn.innerHTML = `
-          <img class="ctx-icon" src="${bp.iconPath}" alt="${bp.name}">
+          <img class="ctx-icon" src="${bp.iconPath}" alt="${unitLabel}">
           <div class="ctx-meta">
-            <span class="ctx-name">${bp.name}</span>
+            <span class="ctx-name">${unitLabel}</span>
             <span class="ctx-desc">${desc}</span>
             <div class="ctx-cost">${costHtml}</div>
           </div>
@@ -1204,15 +1384,17 @@ async function boot(): Promise<void> {
       btnGarrison.disabled = false;
     }
 
-    // Commander Rally Cry active skill button
+    // Commander Active Skill button (unique per faction!)
     btnRally.classList.toggle('hud-hidden', !snap.showRallyBtn);
     if (snap.showRallyBtn) {
       btnRally.textContent =
-        snap.rallyCryCooldown > 0 ? `RALLY (${snap.rallyCryCooldown}T)` : '★ RALLY CRY';
+        snap.rallyCryCooldown > 0
+          ? `${snap.commanderSkillName} (${snap.rallyCryCooldown}T)`
+          : `★ ${snap.commanderSkillName}`;
       btnRally.title =
         snap.rallyCryCooldown > 0
-          ? `Rally Cry recharging (${snap.rallyCryCooldown} turns left)`
-          : 'Grant all allies within 2 tiles +20% ATK for 1 turn and refresh their actions!';
+          ? `${snap.commanderSkillName} recharging (${snap.rallyCryCooldown} turns left)`
+          : snap.commanderSkillDesc;
       btnRally.disabled = !snap.canUseRally;
     }
 
@@ -1380,6 +1562,17 @@ async function boot(): Promise<void> {
     skirmishOverlay.classList.remove('hud-hidden');
   });
 
+  btnSaveHistory.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    savesOverlay.classList.remove('hud-hidden');
+  });
+
+  btnSavesClose.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    savesOverlay.classList.add('hud-hidden');
+  });
+
   btnSkirmishBack.addEventListener('click', () => {
     gameAudio.playSfx('select', 0.75);
     skirmishOverlay.classList.add('hud-hidden');
@@ -1410,6 +1603,8 @@ async function boot(): Promise<void> {
         'skeleton',
         'cavalry',
         'war_elephant',
+        'mobile_catapult',
+        'sky_guardian',
       ];
       for (const k of order) {
         const bp = PLAYER_UNIT_BLUEPRINTS[k];

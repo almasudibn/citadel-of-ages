@@ -21,13 +21,17 @@ import {
   CapturePointData,
   ClassicalDoctrine,
   DifficultyId,
+  EnemyFactionId,
+  EnemyFortressData,
   EnemyUnitKind,
   EraId,
+  GameMode,
   IronDoctrine,
   MapId,
   PlayerFactionId,
   PlayerUnitKind,
   RelicData,
+  SaveSlotSummary,
   SpikeTrapData,
   TowerData,
   TowerKind,
@@ -37,8 +41,10 @@ import {
 } from './types';
 
 export const BATTLE_SAVE_KEY = 'citadel_of_ages_battle_save_v1';
+export const BATTLE_SAVE_HISTORY_KEY = 'citadel_of_ages_save_history_v2';
 export const BEST_WAVE_KEY = 'citadel_of_ages_best_wave_v1';
 const SAVE_SCHEMA_VERSION = 1;
+const MAX_SAVE_SLOTS = 5;
 
 function isValidCoord(col: unknown, row: unknown): boolean {
   return (
@@ -154,6 +160,7 @@ function sanitizeUnit(raw: unknown): UnitData | null {
       typeof u.rallyBuffTurns === 'number' && Number.isFinite(u.rallyBuffTurns)
         ? Math.max(0, Math.floor(u.rallyBuffTurns))
         : 0,
+    isFlying: u.isFlying ? true : undefined,
   };
 }
 
@@ -196,6 +203,7 @@ function sanitizeBarricade(raw: unknown): BarricadeData | null {
     row: b.row as number,
     hp: Math.min(b.maxHp, Math.max(1, Math.round(b.hp))),
     maxHp: Math.max(1, Math.round(b.maxHp)),
+    level: b.level === 2 ? 2 : 1,
   };
 }
 
@@ -344,7 +352,7 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
       ? d.campaignStage
       : null;
   const maxWaves =
-    typeof d.maxWaves === 'number' && Number.isFinite(d.maxWaves) && d.maxWaves >= 6 && d.maxWaves <= 10
+    typeof d.maxWaves === 'number' && Number.isFinite(d.maxWaves) && d.maxWaves >= 6 && d.maxWaves <= 15
       ? Math.floor(d.maxWaves)
       : MAX_WAVES;
   const endlessMode = Boolean(d.endlessMode) || waveInt > maxWaves;
@@ -356,8 +364,38 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
       ? Math.round(d.citadelMaxHp)
       : CITADEL_MAX_HP;
 
+  const enemyFaction: EnemyFactionId =
+    d.enemyFaction === 'rome' ||
+    d.enemyFaction === 'greece' ||
+    d.enemyFaction === 'persia' ||
+    d.enemyFaction === 'egypt' ||
+    d.enemyFaction === 'nusantara'
+      ? d.enemyFaction
+      : 'raiders';
+  const gameMode: GameMode = d.gameMode === 'conquest' ? 'conquest' : 'defense';
+  let enemyFortress: EnemyFortressData | null = null;
+  if (d.enemyFortress && typeof d.enemyFortress === 'object') {
+    const ef = d.enemyFortress as Record<string, unknown>;
+    if (
+      isValidCoord(ef.col, ef.row) &&
+      typeof ef.hp === 'number' &&
+      ef.hp > 0 &&
+      typeof ef.maxHp === 'number' &&
+      ef.maxHp > 0
+    ) {
+      enemyFortress = {
+        col: ef.col as number,
+        row: ef.row as number,
+        hp: Math.min(ef.maxHp, Math.max(1, Math.round(ef.hp))),
+        maxHp: Math.max(1, Math.round(ef.maxHp)),
+        name: typeof ef.name === 'string' && ef.name ? ef.name : 'Enemy War Fortress',
+      };
+    }
+  }
+
   return {
     version: SAVE_SCHEMA_VERSION,
+    saveSlotId: typeof d.saveSlotId === 'string' && d.saveSlotId ? d.saveSlotId : `slot_${Date.now()}`,
     savedAt: typeof d.savedAt === 'number' && Number.isFinite(d.savedAt) ? d.savedAt : Date.now(),
     turn: Math.floor(d.turn),
     wave: waveInt,
@@ -369,6 +407,9 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
     wood: Math.max(0, Math.round(d.wood)),
     era: d.era,
     playerFaction: isValidPlayerFaction(d.playerFaction) ? d.playerFaction : 'rome',
+    enemyFaction,
+    gameMode,
+    enemyFortress,
     mapId: isValidMapId(d.mapId) ? d.mapId : 'river_crossing',
     difficulty: isValidDifficulty(d.difficulty) ? d.difficulty : 'standard',
     endlessMode,
@@ -419,9 +460,82 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
   };
 }
 
+function readHistoryRaw(): BattleSaveData[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(BATTLE_SAVE_HISTORY_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          return arr
+            .map((item) => validateBattleSave(item))
+            .filter((s): s is BattleSaveData => s !== null)
+            .sort((a, b) => b.savedAt - a.savedAt);
+        }
+      }
+      // Migrate legacy single save if present
+      const legacy = readBattleSaveSync();
+      if (legacy) return [legacy];
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
+function writeHistoryRaw(list: BattleSaveData[]): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        BATTLE_SAVE_HISTORY_KEY,
+        JSON.stringify(list.slice(0, MAX_SAVE_SLOTS))
+      );
+    }
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function listBattleSaveSlots(): SaveSlotSummary[] {
+  return readHistoryRaw().map((s) => ({
+    id: s.saveSlotId ?? `slot_${s.savedAt}`,
+    savedAt: s.savedAt,
+    summary: formatSaveSummary(s),
+    faction: s.playerFaction,
+    enemyFaction: s.enemyFaction ?? 'raiders',
+    gameMode: s.gameMode ?? 'defense',
+    mapName: s.campaignStage ? `Stage ${s.campaignStage}` : MAPS[s.mapId]?.name ?? 'River Crossing',
+    waveText: s.endlessMode ? `Wave ${s.wave} ∞` : `Wave ${s.wave}/${s.maxWaves ?? MAX_WAVES}`,
+    turn: s.turn,
+  }));
+}
+
+export function readBattleSaveById(id: string): BattleSaveData | null {
+  const found = readHistoryRaw().find((s) => (s.saveSlotId ?? `slot_${s.savedAt}`) === id);
+  return found ?? null;
+}
+
+export function deleteBattleSaveById(id: string): void {
+  const next = readHistoryRaw().filter((s) => (s.saveSlotId ?? `slot_${s.savedAt}`) !== id);
+  writeHistoryRaw(next);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      if (next.length > 0) {
+        window.localStorage.setItem(BATTLE_SAVE_KEY, JSON.stringify(next[0]));
+      } else {
+        window.localStorage.removeItem(BATTLE_SAVE_KEY);
+      }
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 export function writeBattleSave(data: BattleSaveData): boolean {
+  const slotId = data.saveSlotId ?? `slot_${Date.now()}`;
   const payload: BattleSaveData = {
     ...data,
+    saveSlotId: slotId,
     version: SAVE_SCHEMA_VERSION,
     savedAt: Date.now(),
   };
@@ -430,6 +544,8 @@ export function writeBattleSave(data: BattleSaveData): boolean {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(BATTLE_SAVE_KEY, JSON.stringify(payload));
+      const existing = readHistoryRaw().filter((s) => (s.saveSlotId ?? '') !== slotId);
+      writeHistoryRaw([payload, ...existing].slice(0, MAX_SAVE_SLOTS));
       wroteLocal = true;
     }
   } catch {
@@ -532,5 +648,6 @@ export function formatSaveSummary(save: BattleSaveData | null): string {
   const mapName = save.campaignStage
     ? `Stage ${save.campaignStage}`
     : MAPS[save.mapId]?.name ?? 'River Crossing';
-  return `${facName} • ${mapName} • ${waveText} • ${ERA_CONFIG[save.era].label}`;
+  const modeTag = save.gameMode === 'conquest' ? 'CONQUEST • ' : '';
+  return `${modeTag}${facName} • ${mapName} • ${waveText} • ${ERA_CONFIG[save.era].label}`;
 }

@@ -24,6 +24,8 @@ import {
   ELEPHANT_COLLISION_DAMAGE,
   ELITE_KILLS_REQ,
   ENEMY_BASE_STATS,
+  ENEMY_FACTIONS,
+  ENEMY_FORTRESS_MAX_HP,
   ERA_CONFIG,
   FIRE_ARROWS_BURN_DMG,
   FIRE_ARROWS_BURN_TURNS,
@@ -62,6 +64,9 @@ import {
   STARTING_GOLD,
   STARTING_UNITS,
   STARTING_WOOD,
+  STONE_GATE_GOLD_COST,
+  STONE_GATE_MAX_HP,
+  STONE_GATE_WOOD_COST,
   TERRAIN_INFO,
   TOMBSTONE_TURNS,
   TOWER_BLUEPRINTS,
@@ -88,6 +93,7 @@ import {
   getActiveSpawnMarkerTiles,
   getActiveSpawnTiles,
   getBiomeWeatherLabel,
+  getEmpireRank,
   getEraAdvanceCosts,
   getResourceTileAt,
   getTerrainAt,
@@ -112,9 +118,12 @@ import {
   CapturePointData,
   ClassicalDoctrine,
   DifficultyId,
+  EnemyFactionId,
+  EnemyFortressData,
   EnemyUnitKind,
   EraDoctrine,
   EraId,
+  GameMode,
   HudSnapshot,
   IronDoctrine,
   MapId,
@@ -167,7 +176,10 @@ import { gameAudio } from '../audio';
 import { gameHaptics } from '../haptics';
 import {
   clearBattleSave,
+  deleteBattleSaveById,
   formatSaveSummary,
+  listBattleSaveSlots,
+  readBattleSaveById,
   readBattleSaveSync,
   readBestWaveSync,
   writeBattleSave,
@@ -349,9 +361,20 @@ export class BattleScene extends Phaser.Scene {
   public wood = STARTING_WOOD;
   public era: EraId = 'bronze';
   public playerFaction: PlayerFactionId = 'rome';
+  public enemyFaction: EnemyFactionId = 'raiders';
+  public gameMode: GameMode = 'defense';
   public mapId: MapId = 'river_crossing';
   public difficulty: DifficultyId = 'standard';
   public waveCount: 6 | 10 | 15 = 10;
+  private activeSaveSlotId = '';
+  private enemyFortress: EnemyFortressData | null = null;
+  private enemyFortressVisual: {
+    container: Phaser.GameObjects.Container;
+    sprite: Phaser.GameObjects.Image;
+    hpBg: Phaser.GameObjects.Rectangle;
+    hpFill: Phaser.GameObjects.Rectangle;
+    tag: Phaser.GameObjects.Text;
+  } | null = null;
   public endlessMode = false;
   public bestWave = 0;
   public classicalDoctrine: ClassicalDoctrine | null = null;
@@ -512,6 +535,15 @@ export class BattleScene extends Phaser.Scene {
     this.load.image('sky_raider', 'assets/sprites/sky_raider.png');
     this.load.image('barracks', 'assets/sprites/barracks.png');
     this.load.image('enemy_camp', 'assets/sprites/enemy_camp.png');
+    this.load.image('cmd_rome', 'assets/sprites/cmd_rome.png');
+    this.load.image('cmd_greece', 'assets/sprites/cmd_greece.png');
+    this.load.image('cmd_persia', 'assets/sprites/cmd_persia.png');
+    this.load.image('cmd_egypt', 'assets/sprites/cmd_egypt.png');
+    this.load.image('cmd_nusantara', 'assets/sprites/cmd_nusantara.png');
+    this.load.image('sky_guardian', 'assets/sprites/sky_guardian.png');
+    this.load.image('mobile_catapult', 'assets/sprites/mobile_catapult.png');
+    this.load.image('stone_gate', 'assets/sprites/stone_gate.png');
+    this.load.image('enemy_fortress', 'assets/sprites/enemy_fortress.png');
   }
 
   public init(): void {
@@ -552,6 +584,7 @@ export class BattleScene extends Phaser.Scene {
     this.barrels = [];
     this.wonder = null;
     this.wonderBuiltThisBattle = false;
+    this.enemyFortress = null;
     this.relics = [];
     this.spikeTraps = [];
     this.capturePoints = [];
@@ -1022,6 +1055,13 @@ export class BattleScene extends Phaser.Scene {
     const prevMap = this.mapId;
     if (setup.faction && setup.faction in PLAYER_FACTIONS) {
       this.playerFaction = setup.faction;
+      gameAudio.setActiveFaction(this.playerFaction);
+    }
+    if (setup.enemyFaction && setup.enemyFaction in ENEMY_FACTIONS) {
+      this.enemyFaction = setup.enemyFaction;
+    }
+    if (setup.gameMode === 'defense' || setup.gameMode === 'conquest') {
+      this.gameMode = setup.gameMode;
     }
     if (setup.mapId && setup.mapId in MAPS) {
       this.mapId = setup.mapId;
@@ -1052,9 +1092,13 @@ export class BattleScene extends Phaser.Scene {
     gameAudio.unlockAudio();
     if (setup) {
       if (setup.faction && setup.faction in PLAYER_FACTIONS) this.playerFaction = setup.faction;
+      if (setup.enemyFaction && setup.enemyFaction in ENEMY_FACTIONS) this.enemyFaction = setup.enemyFaction;
+      if (setup.gameMode === 'defense' || setup.gameMode === 'conquest') this.gameMode = setup.gameMode;
       if (setup.mapId && setup.mapId in MAPS) this.mapId = setup.mapId;
       if (setup.difficulty && setup.difficulty in DIFFICULTIES) this.difficulty = setup.difficulty;
     }
+    gameAudio.setActiveFaction(this.playerFaction);
+    this.activeSaveSlotId = `slot_${Date.now()}`;
     const stageNum = setup?.campaignStage ?? null;
     if (stageNum !== null) {
       const cfg = getCampaignStageConfig(stageNum);
@@ -1073,7 +1117,6 @@ export class BattleScene extends Phaser.Scene {
     setActiveMap(this.mapId);
     this.rebuildMapVisuals();
     this.endlessMode = false;
-    clearBattleSave();
     this.resetMatch(true);
   }
 
@@ -1328,8 +1371,10 @@ export class BattleScene extends Phaser.Scene {
 
   private saveBattleState(): void {
     if (this.screenState !== 'playing' || this.citadelHp <= 0) return;
+    if (!this.activeSaveSlotId) this.activeSaveSlotId = `slot_${Date.now()}`;
     const payload: BattleSaveData = {
       version: 1,
+      saveSlotId: this.activeSaveSlotId,
       savedAt: Date.now(),
       turn: this.turn,
       wave: Math.max(1, this.wave),
@@ -1341,6 +1386,9 @@ export class BattleScene extends Phaser.Scene {
       wood: this.wood,
       era: this.era,
       playerFaction: this.playerFaction,
+      enemyFaction: this.enemyFaction,
+      gameMode: this.gameMode,
+      enemyFortress: this.enemyFortress ? { ...this.enemyFortress } : null,
       mapId: this.mapId,
       difficulty: this.difficulty,
       endlessMode: this.endlessMode,
@@ -1371,13 +1419,19 @@ export class BattleScene extends Phaser.Scene {
     writeBattleSave(payload);
   }
 
-  public continueSavedBattle(): boolean {
-    const save = readBattleSaveSync();
+  public deleteSavedBattleSlot(slotId: string): void {
+    deleteBattleSaveById(slotId);
+    this.emitHud();
+  }
+
+  public continueSavedBattle(slotId?: string): boolean {
+    const save = slotId ? readBattleSaveById(slotId) : readBattleSaveSync();
     if (!save) return false;
     gameAudio.unlockAudio();
 
     this.clearDynamicVisuals();
 
+    this.activeSaveSlotId = save.saveSlotId ?? `slot_${save.savedAt}`;
     this.phase = 'player';
     this.turn = save.turn;
     this.wave = save.wave;
@@ -1389,6 +1443,10 @@ export class BattleScene extends Phaser.Scene {
     this.wood = save.wood;
     this.era = save.era;
     this.playerFaction = save.playerFaction;
+    this.enemyFaction = save.enemyFaction ?? 'raiders';
+    this.gameMode = save.gameMode ?? 'defense';
+    this.enemyFortress = save.enemyFortress ? { ...save.enemyFortress } : null;
+    gameAudio.setActiveFaction(this.playerFaction);
     this.mapId = save.mapId;
     this.difficulty = save.difficulty;
     this.endlessMode = save.endlessMode;
@@ -1482,6 +1540,9 @@ export class BattleScene extends Phaser.Scene {
     if (this.wonder && this.wonder.hp > 0) {
       this.createWonderVisual(this.wonder);
     }
+    if (this.enemyFortress && this.enemyFortress.hp > 0) {
+      this.createEnemyFortressVisual(this.enemyFortress);
+    }
     for (const unit of this.units) {
       this.createUnitVisual(unit);
     }
@@ -1543,6 +1604,10 @@ export class BattleScene extends Phaser.Scene {
     if (this.wonderVisual) {
       this.wonderVisual.container.destroy();
       this.wonderVisual = null;
+    }
+    if (this.enemyFortressVisual) {
+      this.enemyFortressVisual.container.destroy();
+      this.enemyFortressVisual = null;
     }
 
     for (const bv of this.barricadeVisuals.values()) {
@@ -1613,6 +1678,7 @@ export class BattleScene extends Phaser.Scene {
     this.barrels = [];
     this.wonder = null;
     this.wonderBuiltThisBattle = false;
+    this.enemyFortress = null;
     this.relics = [];
     this.spikeTraps = [];
     this.capturePoints = [];
@@ -1639,6 +1705,20 @@ export class BattleScene extends Phaser.Scene {
     this.redrawCitadelFlag(this.ambientTime);
 
     if (beginPlaying) {
+      if (this.gameMode === 'conquest') {
+        const spawns = getActiveSpawnTiles();
+        const fortPos = spawns[Math.floor(spawns.length / 2)] ?? { col: Math.floor(GRID_SIZE / 2), row: 0 };
+        const ef = ENEMY_FACTIONS[this.enemyFaction];
+        this.enemyFortress = {
+          col: fortPos.col,
+          row: fortPos.row,
+          hp: ENEMY_FORTRESS_MAX_HP,
+          maxHp: ENEMY_FORTRESS_MAX_HP,
+          name: ef.fortressName,
+        };
+        this.createEnemyFortressVisual(this.enemyFortress);
+        this.positionEnemyFortressVisual();
+      }
       this.spawnNextWave(true);
       const stageCfg = this.campaignStage ? getCampaignStageConfig(this.campaignStage) : null;
       this.infoTitle = stageCfg
@@ -2049,6 +2129,10 @@ export class BattleScene extends Phaser.Scene {
       this.wonderVisual.container.destroy();
       this.wonderVisual = null;
     }
+    if (this.enemyFortressVisual) {
+      this.enemyFortressVisual.container.destroy();
+      this.enemyFortressVisual = null;
+    }
     const container = this.add.container(0, 0);
     const shadow = this.add.ellipse(0, 14, 38, 15, 0x000000, 0.44);
     const auraRing = this.add.ellipse(0, 12, 44, 18, 0xfacc15, 0.2);
@@ -2293,14 +2377,64 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private createEnemyFortressVisual(fort: EnemyFortressData): void {
+    if (this.enemyFortressVisual) {
+      this.enemyFortressVisual.container.destroy();
+      this.enemyFortressVisual = null;
+    }
+    const container = this.add.container(0, 0);
+    const sprite = this.add.image(0, 0, 'enemy_fortress').setOrigin(0.5, 0.56);
+    const hpBg = this.add.rectangle(0, -34, 42, 6, 0x1a1410).setOrigin(0.5).setStrokeStyle(1, 0x000000);
+    const hpFill = this.add.rectangle(-20, -34, 40, 4, 0xef4444).setOrigin(0, 0.5);
+    const tag = this.add
+      .text(0, -44, '⚔ FORTRESS', {
+        fontFamily: 'Silkscreen, monospace',
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: '#fca5a5',
+        stroke: '#1a0f0a',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5);
+    container.add([sprite, hpBg, hpFill, tag]);
+    this.propLayer.add(container);
+    this.enemyFortressVisual = { container, sprite, hpBg, hpFill, tag };
+    this.positionEnemyFortressVisual();
+    void fort;
+  }
+
+  private positionEnemyFortressVisual(): void {
+    if (!this.enemyFortress || !this.enemyFortressVisual) return;
+    const pos = this.tileToScreen(this.enemyFortress.col, this.enemyFortress.row);
+    const fv = this.enemyFortressVisual;
+    fv.container.setPosition(pos.x, pos.y);
+    fv.sprite.setDisplaySize(this.tileSize * 1.15, this.tileSize * 1.15);
+    const barW = Math.max(24, Math.round(this.tileSize * 0.85));
+    const barH = Math.max(4, Math.round(this.tileSize * 0.1));
+    const barY = -this.tileSize * 0.64;
+    fv.hpBg.setPosition(0, barY).setSize(barW + 2, barH);
+    fv.hpFill.setPosition(-barW / 2, barY);
+    fv.tag.setPosition(0, barY - Math.max(8, Math.round(this.tileSize * 0.18)));
+    this.refreshEnemyFortressVisual();
+  }
+
+  private refreshEnemyFortressVisual(): void {
+    if (!this.enemyFortress || !this.enemyFortressVisual) return;
+    const barW = Math.max(24, Math.round(this.tileSize * 0.85));
+    const barInnerH = Math.max(2, Math.round(this.tileSize * 0.1) - 2);
+    const ratio = Phaser.Math.Clamp(this.enemyFortress.hp / this.enemyFortress.maxHp, 0, 1);
+    this.enemyFortressVisual.hpFill.setSize(Math.max(1, barW * ratio), barInnerH);
+  }
+
   private createBarricadeVisual(barricade: BarricadeData): void {
     const container = this.add.container(0, 0);
     const shadow = this.add.ellipse(0, 10, 30, 12, 0x000000, 0.38);
-    const sprite = this.add.image(0, 0, 'wooden_barricade').setOrigin(0.5, 0.56);
+    const tex = (barricade.level ?? 1) >= 2 ? 'stone_gate' : 'wooden_barricade';
+    const sprite = this.add.image(0, 0, tex).setOrigin(0.5, 0.56);
 
-    const hpBg = this.add.rectangle(0, -22, 32, 6, 0x1a1410).setOrigin(0.5);
+    const hpBg = this.add.rectangle(0, -22, 32, 5, 0x1a1410).setOrigin(0.5);
     hpBg.setStrokeStyle(1, 0x000000);
-    const hpFill = this.add.rectangle(-15, -22, 30, 4, 0xd97706).setOrigin(0, 0.5);
+    const hpFill = this.add.rectangle(-15, -22, 30, 3, 0xd97706).setOrigin(0, 0.5);
 
     container.add([shadow, sprite, hpBg, hpFill]);
     this.propLayer.add(container);
@@ -2317,8 +2451,8 @@ export class BattleScene extends Phaser.Scene {
     bv.shadow.setPosition(0, this.tileSize * 0.22).setSize(this.tileSize * 0.64, this.tileSize * 0.22);
 
     const barW = Math.max(18, Math.round(this.tileSize * 0.62));
-    const barH = Math.max(4, Math.round(this.tileSize * 0.12));
-    const barY = -this.tileSize * 0.42;
+    const barH = Math.max(3, Math.round(this.tileSize * 0.09));
+    const barY = -this.tileSize * 0.56;
     bv.hpBg.setPosition(0, barY).setSize(barW + 2, barH);
     bv.hpFill.setPosition(-barW / 2, barY);
     this.refreshBarricadeVisual(barricade);
@@ -2341,18 +2475,24 @@ export class BattleScene extends Phaser.Scene {
     const isCommander = Boolean(unit.isCommander);
     const isBoss = Boolean(unit.isBoss);
     const fac = PLAYER_FACTIONS[this.playerFaction];
-    const ringFill = isCommander ? fac.primaryColor : isBoss ? 0xef4444 : unit.faction === 'player' ? fac.primaryColor : 0xdc2626;
-    const ringStroke = isCommander ? fac.secondaryColor : isBoss ? 0xfca5a5 : unit.faction === 'player' ? fac.secondaryColor : 0xdc2626;
+    const ef = ENEMY_FACTIONS[this.enemyFaction];
+    const ringFill = isCommander ? fac.primaryColor : isBoss ? 0xef4444 : unit.faction === 'player' ? fac.primaryColor : ef.primaryColor;
+    const ringStroke = isCommander ? fac.secondaryColor : isBoss ? 0xfca5a5 : unit.faction === 'player' ? fac.secondaryColor : ef.primaryColor;
     const ringAlpha = isCommander || isBoss ? 0.44 : 0.36;
     const ring = this.add.ellipse(0, 12, 34, 14, ringFill, ringAlpha);
     ring.setStrokeStyle(isCommander || isBoss ? 2.5 : 2, ringStroke, 0.95);
 
     const texKey =
       unit.faction === 'player'
-        ? PLAYER_UNIT_BLUEPRINTS[unit.kind as PlayerUnitKind].textureKey
+        ? isCommander
+          ? fac.commanderTextureKey
+          : PLAYER_UNIT_BLUEPRINTS[unit.kind as PlayerUnitKind].textureKey
         : ENEMY_BASE_STATS[unit.kind as EnemyUnitKind].textureKey;
 
     const sprite = this.add.image(0, 0, texKey).setOrigin(0.5, 0.62);
+    if (unit.faction === 'player' && !isCommander && fac.unitTint !== 0xffffff) {
+      sprite.setTint(fac.unitTint);
+    }
 
     const hpBg = this.add.rectangle(0, -24, 34, 6, 0x1a1410).setOrigin(0.5);
     hpBg.setStrokeStyle(1, 0x000000);
@@ -2438,11 +2578,20 @@ export class BattleScene extends Phaser.Scene {
     const persiaMoveBonus =
       this.playerFaction === 'persia' && (kind === 'archer' || kind === 'cavalry') ? 1 : 0;
 
+    const fac = PLAYER_FACTIONS[this.playerFaction];
+    const unitName = isCommander
+      ? fac.commanderName
+      : kind === 'mobile_catapult'
+        ? fac.mobileCatapultName
+        : kind === 'sky_guardian'
+          ? fac.skyGuardianName
+          : bp.name;
+
     const unit: UnitData = {
       id: `unit_${this.nextEntityId++}`,
       kind,
       faction: 'player',
-      name: bp.name,
+      name: unitName,
       col,
       row,
       hp: maxHp,
@@ -2458,6 +2607,7 @@ export class BattleScene extends Phaser.Scene {
       atkBuffTurns: 0,
       goldReward: 0,
       isCommander,
+      isFlying: kind === 'sky_guardian',
       level: isCommander ? 1 : undefined,
       xp: isCommander ? 0 : undefined,
       kills: 0,
@@ -2491,11 +2641,14 @@ export class BattleScene extends Phaser.Scene {
     const diff = DIFFICULTIES[this.difficulty];
     const scaledMaxHp = Math.max(1, Math.round((base.maxHp + hpBonus) * diff.hpMult * extraHpMult));
     const scaledAtk = Math.max(1, Math.round((base.atk + atkBonus) * diff.atkMult));
+    const ef = ENEMY_FACTIONS[this.enemyFaction];
+    const enemyName =
+      this.enemyFaction === 'raiders' ? base.name : `${ef.unitPrefix} ${base.name.replace(/^Raider\s+/i, '')}`;
     const unit: UnitData = {
       id: `unit_${this.nextEntityId++}`,
       kind,
       faction: 'enemy',
-      name: base.name,
+      name: enemyName,
       col,
       row,
       hp: scaledMaxHp,
@@ -2748,6 +2901,7 @@ export class BattleScene extends Phaser.Scene {
       if (br.hp <= 0) continue;
       this.positionBarricadeVisual(br);
     }
+    this.positionEnemyFortressVisual();
 
     // Towers
     for (const t of this.towers) {
@@ -3128,16 +3282,16 @@ export class BattleScene extends Phaser.Scene {
 
     const barW = Math.max(
       20,
-      Math.round(this.tileSize * (unit.isBoss || unit.kind === 'war_elephant' ? 0.82 : 0.66))
+      Math.round(this.tileSize * (unit.isBoss || unit.kind === 'war_elephant' ? 0.78 : 0.62))
     );
-    const barH = Math.max(4, Math.round(this.tileSize * 0.12));
-    const barY = -this.tileSize * (unit.isBoss || unit.kind === 'war_elephant' ? 0.56 : 0.44);
+    const barH = Math.max(3, Math.round(this.tileSize * 0.09));
+    const barY = -this.tileSize * (unit.isBoss || unit.kind === 'war_elephant' ? 0.70 : 0.60);
     v.hpBg.setPosition(0, barY).setSize(barW + 2, barH);
     v.hpFill.setPosition(-barW / 2, barY);
     v.badge.setPosition(barW / 2 + Math.max(4, this.tileSize * 0.12), barY);
-    v.badge.setFontSize(`${Math.max(8, Math.round(this.tileSize * 0.2))}px`);
-    v.crownBadge.setOrigin(0.5, 0.5).setPosition(0, barY - Math.max(8, Math.round(this.tileSize * 0.21)));
-    v.crownBadge.setFontSize(`${Math.max(8, Math.round(this.tileSize * 0.2))}px`);
+    v.badge.setFontSize(`${Math.max(8, Math.round(this.tileSize * 0.19))}px`);
+    v.crownBadge.setOrigin(0.5, 0.5).setPosition(0, barY - Math.max(8, Math.round(this.tileSize * 0.18)));
+    v.crownBadge.setFontSize(`${Math.max(8, Math.round(this.tileSize * 0.18))}px`);
     v.auraPip.setPosition(-barW / 2 - Math.max(4, this.tileSize * 0.1), barY);
     v.auraPip.setRadius(Math.max(2.5, this.tileSize * 0.068));
     this.refreshUnitVisual(unit);
@@ -3481,7 +3635,7 @@ export class BattleScene extends Phaser.Scene {
               const pos = this.tileToScreen(enemy.col, enemy.row);
               const pillW = Math.max(36, Math.round(this.tileSize * (isKill || willCounter ? 1.05 : 0.64)));
               const pillH = Math.max(13, Math.round(this.tileSize * 0.25));
-              const pillY = pos.y + this.tileSize * 0.34;
+              const pillY = pos.y + this.tileSize * 0.46;
               const bg = this.add
                 .rectangle(pos.x, pillY, pillW, pillH, isKill ? 0x7f1d1d : 0x1a1410, 0.94)
                 .setStrokeStyle(1.5, isKill ? 0xfacc15 : 0xf87171, 1);
@@ -3659,9 +3813,11 @@ export class BattleScene extends Phaser.Scene {
     this.undoHistory = [];
 
     const cPos = this.tileToScreen(cmd.col, cmd.row);
-    gameAudio.playSfx('rally_cry');
+    const fac = PLAYER_FACTIONS[this.playerFaction];
+    gameAudio.playFactionHorn(this.playerFaction);
+    gameHaptics.medium();
     this.spawnSplashRing(cPos.x, cPos.y, true);
-    this.spawnBurst(cPos.x, cPos.y, 0xfacc15, 20);
+    this.spawnBurst(cPos.x, cPos.y, fac.secondaryColor, 22);
     this.cameras.main.shake(120, 0.004);
 
     let ralliedCount = 0;
@@ -3669,17 +3825,50 @@ export class BattleScene extends Phaser.Scene {
       if (u.hp <= 0 || u.faction !== 'player') continue;
       if (manhattan({ col: u.col, row: u.row }, { col: cmd.col, row: cmd.row }) <= RALLY_CRY_RANGE) {
         u.rallyBuffTurns = 1;
-        u.hasMoved = false;
-        u.hasAttacked = false;
-        this.refreshUnitVisual(u);
         const up = this.tileToScreen(u.col, u.row);
-        this.spawnFloatingText(up.x, up.y - 20, 'RALLY! +20% ATK', '#fde047', ralliedCount * 60);
+        if (this.playerFaction === 'rome') {
+          u.hp = Math.min(u.maxHp, u.hp + 14);
+          u.inPhalanx = true;
+          this.spawnFloatingText(up.x, up.y - 26, 'TESTUDO +14HP', '#fde047', ralliedCount * 55);
+        } else if (this.playerFaction === 'greece') {
+          u.hp = Math.min(u.maxHp, u.hp + 10);
+          u.atkBuff = Math.max(u.atkBuff, Math.max(2, Math.round(u.atk * 0.15)));
+          u.atkBuffTurns = Math.max(u.atkBuffTurns, 1);
+          this.spawnFloatingText(up.x, up.y - 26, 'SPARTA +35% ATK', '#93c5fd', ralliedCount * 55);
+        } else if (this.playerFaction === 'persia') {
+          u.atkBuff = Math.max(u.atkBuff, 2);
+          u.atkBuffTurns = Math.max(u.atkBuffTurns, 1);
+          this.spawnFloatingText(up.x, up.y - 26, 'GOLDEN VOLLEY!', '#e9d5ff', ralliedCount * 55);
+        } else if (this.playerFaction === 'egypt') {
+          this.spawnFloatingText(up.x, up.y - 26, 'SOLAR BLESSING!', '#5eead4', ralliedCount * 55);
+        } else {
+          // Nusantara: Sumpah Palapa — refreshes actions + heals +12 HP + ATK buff!
+          u.hasMoved = false;
+          u.hasAttacked = false;
+          u.hp = Math.min(u.maxHp, u.hp + 12);
+          this.spawnFloatingText(up.x, up.y - 26, 'PALAPA! REFRESH', '#fde047', ralliedCount * 55);
+        }
+        this.refreshUnitVisual(u);
         ralliedCount += 1;
       }
     }
 
+    if (this.playerFaction === 'persia') {
+      this.gold += 35;
+      this.spawnFloatingText(cPos.x, cPos.y - 44, '+35 GOLD WAR CHEST!', '#fde047', 80);
+    } else if (this.playerFaction === 'egypt') {
+      for (const e of this.units) {
+        if (e.hp <= 0 || e.faction !== 'enemy') continue;
+        if (manhattan({ col: e.col, row: e.row }, { col: cmd.col, row: cmd.row }) <= 3) {
+          e.burnTurns = 2;
+          e.burnDmg = 8;
+          this.applyDamageToUnit(e, 14, true, false, false, true, cmd);
+        }
+      }
+    }
+
     gameEvents.emit('banner', {
-      text: `RALLY CRY! ${ralliedCount} ALLIED UNITS GAIN +20% ATK & FRESH ACTIONS`,
+      text: `${fac.commanderSkillName}! (${ralliedCount} ALLIES INSPIRED)`,
       kind: 'era',
     });
 
@@ -4050,12 +4239,29 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // 4b. Clicking an existing Wooden Barricade -> inspect it
+    // 4b. Clicking an existing Barricade / Stone Gate -> open Upgrade / Sell menu
     const tappedBarricade = this.barricades.find((b) => b.hp > 0 && b.col === col && b.row === row);
     if (tappedBarricade) {
       gameAudio.playSfx('select');
-      this.infoTitle = `WOODEN BARRICADE — HP ${tappedBarricade.hp}/${tappedBarricade.maxHp}`;
-      this.infoSub = 'Blocks enemy advance on the road. Adjacent Hoplites can repair it for 15 Wood.';
+      const lv = tappedBarricade.level ?? 1;
+      const woodCost = Math.round(STONE_GATE_WOOD_COST * (this.playerFaction === 'rome' ? 0.85 : 1));
+      const sellWoodRefund = Math.round((lv >= 2 ? this.getBarricadeWoodCost() + woodCost : this.getBarricadeWoodCost()) * 0.5);
+      this.activeMenu = {
+        type: 'barricade_upgrade',
+        barricadeId: tappedBarricade.id,
+        col: tappedBarricade.col,
+        row: tappedBarricade.row,
+        level: lv,
+        hp: tappedBarricade.hp,
+        maxHp: tappedBarricade.maxHp,
+        upgradeGoldCost: STONE_GATE_GOLD_COST,
+        upgradeWoodCost: woodCost,
+        sellWoodRefund,
+      };
+      this.infoTitle = `${lv >= 2 ? 'STONE GATE' : 'WOODEN BARRICADE'} — HP ${tappedBarricade.hp}/${tappedBarricade.maxHp}`;
+      this.infoSub = lv >= 2
+        ? 'Fortified Stone Gate blocking enemy march.'
+        : 'Upgrade to Stone Gate (120 HP) or sell for 50% Wood.';
       this.redrawHighlights();
       this.emitHud();
       return;
@@ -4262,7 +4468,7 @@ export class BattleScene extends Phaser.Scene {
       this.wonder,
       bonusMove
     );
-    this.attackTargets = getAttackTargets(unit, this.units, this.barrels, this.weather);
+    this.attackTargets = getAttackTargets(unit, this.units, this.barrels, this.weather, this.enemyFortress);
     this.healTargets = getHealTargets(unit, this.units);
 
     const terrain = getTerrainAt(unit.col, unit.row);
@@ -5006,6 +5212,59 @@ export class BattleScene extends Phaser.Scene {
     return true;
   }
 
+  public upgradeBarricade(barricadeId: string): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    const br = this.barricades.find((b) => b.id === barricadeId && b.hp > 0);
+    if (!br || (br.level ?? 1) >= 2) return false;
+    const woodCost = Math.round(STONE_GATE_WOOD_COST * (this.playerFaction === 'rome' ? 0.85 : 1));
+    if (this.wood < woodCost || this.gold < STONE_GATE_GOLD_COST) return false;
+    this.wood -= woodCost;
+    this.gold -= STONE_GATE_GOLD_COST;
+    br.level = 2;
+    const newMax = Math.round(STONE_GATE_MAX_HP * (this.playerFaction === 'rome' ? 1.25 : 1));
+    br.maxHp = newMax;
+    br.hp = newMax;
+    const bv = this.barricadeVisuals.get(br.id);
+    if (bv) {
+      bv.sprite.setTexture('stone_gate');
+      this.refreshBarricadeVisual(br);
+    }
+    const pos = this.tileToScreen(br.col, br.row);
+    gameAudio.playSfx('tower_build');
+    gameHaptics.medium();
+    this.spawnBurst(pos.x, pos.y, 0x94a3b8, 16);
+    this.spawnFloatingText(pos.x, pos.y - 24, `STONE GATE! (${newMax} HP)`, '#fde047');
+    this.activeMenu = null;
+    this.saveBattleState();
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
+  public sellBarricade(barricadeId: string): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    const br = this.barricades.find((b) => b.id === barricadeId && b.hp > 0);
+    if (!br) return false;
+    const lv = br.level ?? 1;
+    const woodCost = Math.round(STONE_GATE_WOOD_COST * (this.playerFaction === 'rome' ? 0.85 : 1));
+    const refund = Math.round((lv >= 2 ? this.getBarricadeWoodCost() + woodCost : this.getBarricadeWoodCost()) * 0.5);
+    this.wood += refund;
+    br.hp = 0;
+    const bv = this.barricadeVisuals.get(br.id);
+    if (bv) {
+      bv.container.destroy();
+      this.barricadeVisuals.delete(br.id);
+    }
+    const pos = this.tileToScreen(br.col, br.row);
+    gameAudio.playSfx('gold_pickup');
+    this.spawnFloatingText(pos.x, pos.y - 20, `+${refund}W REFUND`, '#fde047');
+    this.activeMenu = null;
+    this.saveBattleState();
+    this.redrawHighlights();
+    this.emitHud();
+    return true;
+  }
+
   public recruitUnit(kind: PlayerUnitKind): boolean {
     if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
     const bp = PLAYER_UNIT_BLUEPRINTS[kind];
@@ -5216,6 +5475,10 @@ export class BattleScene extends Phaser.Scene {
     unit.col = destCol;
     unit.row = destRow;
     unit.hasMoved = true;
+    // Classic Ancient Empires rule: Mobile Catapult moves OR fires per turn
+    if (unit.kind === 'mobile_catapult') {
+      unit.hasAttacked = true;
+    }
     unit.movedTilesThisTurn = manhattan({ col: fromCol, row: fromRow }, { col: destCol, row: destRow });
     if (this.tutorialStep === 1) {
       this.tutorialStep = 2;
@@ -5547,13 +5810,51 @@ export class BattleScene extends Phaser.Scene {
 
     const fromPos = this.tileToScreen(attacker.col, attacker.row);
     const toPos = this.tileToScreen(target.col, target.row);
-    const isRanged = attacker.kind === 'archer' || attacker.kind === 'sorceress';
+    const isRanged =
+      attacker.kind === 'archer' ||
+      attacker.kind === 'sorceress' ||
+      attacker.kind === 'mobile_catapult' ||
+      attacker.kind === 'sky_guardian';
 
     const finishImpact = () => {
       if (target.type === 'barrel') {
         this.resolveBarrelSmash(attacker, target.id);
+      } else if (target.type === 'fortress' && this.enemyFortress && this.enemyFortress.hp > 0) {
+        const rawDmg = getEffectiveAttackPower(attacker, this.units, this.weather);
+        const fortDmg = Math.max(1, Math.round(rawDmg * (attacker.kind === 'mobile_catapult' ? 1.5 : 1)));
+        this.enemyFortress.hp = Math.max(0, this.enemyFortress.hp - fortDmg);
+        this.refreshEnemyFortressVisual();
+        this.spawnBurst(toPos.x, toPos.y, 0xef4444, 16);
+        this.spawnFloatingText(toPos.x, toPos.y - 30, `-${fortDmg} FORTRESS!`, '#fde047');
+        if (this.enemyFortress.hp <= 0) {
+          if (this.enemyFortressVisual) {
+            this.enemyFortressVisual.container.destroy();
+            this.enemyFortressVisual = null;
+          }
+          // Conquest Victory! Clear remaining enemies and trigger win
+          for (const e of this.units) {
+            if (e.faction === 'enemy') e.hp = 0;
+          }
+          this.wave = this.targetMaxWaves;
+          gameEvents.emit('banner', { text: 'ENEMY FORTRESS DESTROYED — CONQUEST VICTORY!', kind: 'era' });
+        }
       } else {
         this.resolveUnitDamage(attacker, target.id);
+        // Mobile Catapult Splash AoE (50% damage to adjacent enemies)
+        if (attacker.kind === 'mobile_catapult') {
+          this.spawnSplashRing(toPos.x, toPos.y, true);
+          const splashRaw = Math.max(1, Math.round(getEffectiveAttackPower(attacker, this.units, this.weather) * 0.5));
+          for (const adj of this.units) {
+            if (
+              adj.hp > 0 &&
+              adj.faction === 'enemy' &&
+              adj.id !== target.id &&
+              manhattan({ col: adj.col, row: adj.row }, { col: target.col, row: target.row }) === 1
+            ) {
+              this.applyDamageToUnit(adj, splashRaw, true, false, false, true, attacker);
+            }
+          }
+        }
       }
       this.refreshUnitVisual(attacker);
       this.busyAnimating = false;
@@ -5567,8 +5868,16 @@ export class BattleScene extends Phaser.Scene {
     }
 
     if (isRanged) {
-      gameAudio.playSfx(attacker.kind === 'sorceress' ? 'buff' : 'arrow_shot');
-      if (attacker.kind === 'sorceress') {
+      gameAudio.playSfx(
+        attacker.kind === 'mobile_catapult'
+          ? 'catapult_explosion'
+          : attacker.kind === 'sorceress'
+            ? 'buff'
+            : 'arrow_shot'
+      );
+      if (attacker.kind === 'mobile_catapult') {
+        this.launchProjectile(fromPos.x, fromPos.y - 8, toPos.x, toPos.y - 4, 'boulder', finishImpact);
+      } else if (attacker.kind === 'sorceress') {
         const orb = this.add.circle(fromPos.x, fromPos.y - 8, 6, 0xc084fc, 1).setStrokeStyle(2, 0xf5d0fe, 1);
         this.fxLayer.add(orb);
         this.tweens.add({
@@ -6098,10 +6407,11 @@ export class BattleScene extends Phaser.Scene {
   private spawnFloatingText(x: number, y: number, text: string, color: string, delayMs = 0): void {
     const createPopup = () => {
       if (!this.fxLayer || !this.fxLayer.active) return;
-      const fontSizePx = Math.max(9, Math.min(15, Math.round(this.tileSize * 0.24)));
-      const risePx = Math.max(18, Math.round(this.tileSize * 0.58));
+      const fontSizePx = Math.max(9, Math.min(14, Math.round(this.tileSize * 0.22)));
+      const risePx = Math.max(20, Math.round(this.tileSize * 0.62));
+      const startY = y - Math.round(this.tileSize * 0.22);
       const label = this.add
-        .text(x, y, text, {
+        .text(x, startY, text, {
           fontFamily: 'Silkscreen, monospace',
           fontSize: `${fontSizePx}px`,
           fontStyle: 'bold',
@@ -6903,11 +7213,9 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
-    // Wave Check: every 3 turns up to targetMaxWaves, or indefinitely in Endless Mode
-    if (
-      (this.endlessMode || this.wave < this.targetMaxWaves) &&
-      (this.turn - 1) % WAVE_INTERVAL_TURNS === 0
-    ) {
+    // Wave Check: ONLY spawn the next wave once ALL enemies from the previous wave are defeated!
+    const livingEnemiesNow = this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length;
+    if ((this.endlessMode || this.wave < this.targetMaxWaves) && livingEnemiesNow === 0) {
       const survivedWave = this.wave;
       this.spawnNextWave(false);
       // Roguelite Bonus Cards trigger after surviving Wave 3, 6, 9 (and every 3 waves in Endless Mode)
@@ -7304,6 +7612,15 @@ export class BattleScene extends Phaser.Scene {
       totalCampaignStars: getTotalCampaignStars(prog),
       unlockedAchievementsCount: getUnlockedAchievementsCount(prog),
       playerFaction: this.playerFaction,
+      enemyFaction: this.enemyFaction,
+      gameMode: this.gameMode,
+      commanderSkillName: PLAYER_FACTIONS[this.playerFaction].commanderSkillName,
+      commanderSkillDesc: PLAYER_FACTIONS[this.playerFaction].commanderSkillDesc,
+      empireRank: getEmpireRank(this.bestWave, prog.medals),
+      saveSlots: this.screenState === 'title' ? listBattleSaveSlots() : [],
+      enemyFortressHp: this.enemyFortress ? this.enemyFortress.hp : 0,
+      enemyFortressMaxHp: this.enemyFortress ? this.enemyFortress.maxHp : 0,
+      livingEnemiesCount: this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length,
       mapId: this.mapId,
       difficulty: this.difficulty,
       nextWaveIn,

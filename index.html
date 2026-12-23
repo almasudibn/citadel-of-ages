@@ -2724,6 +2724,183 @@
         font-size: 10.5px;
       }
     }
+
+    /* Illustrated Map Preview & Empire Rank on Home Screen */
+    .home-map-box {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      background: rgba(16, 12, 9, 0.78);
+      border: 1.5px solid var(--panel-border);
+      border-radius: 6px;
+      margin: 4px 0 6px;
+      text-align: left;
+    }
+    #home-map-preview {
+      width: 76px;
+      height: 76px;
+      border-radius: 5px;
+      border: 1.5px solid var(--panel-highlight);
+      image-rendering: pixelated;
+      flex-shrink: 0;
+      background: #1a2117;
+    }
+    .home-map-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+    .home-map-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+    .home-map-sub {
+      font-size: 9.5px;
+      color: var(--text-muted);
+      line-height: 1.3;
+    }
+    .rank-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(180, 83, 9, 0.28);
+      border: 1.5px solid #f59e0b;
+      color: #fde047;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .home-layout-body {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .home-left-col, .home-right-col {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .saves-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 52vh;
+      overflow-y: auto;
+      margin: 10px 0 14px;
+      text-align: left;
+    }
+    .save-slot-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(20, 15, 11, 0.92);
+      border: 1.5px solid var(--panel-border);
+      border-radius: 6px;
+    }
+    .save-slot-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .save-slot-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--gold);
+    }
+    .save-slot-sub {
+      font-size: 9px;
+      color: var(--text-muted);
+    }
+    .save-slot-actions {
+      display: flex;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .save-resume-btn {
+      padding: 6px 10px;
+      border-radius: 5px;
+      border: 1.5px solid #86efac;
+      background: #166534;
+      color: #f0fdf4;
+      font-family: 'Silkscreen', monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .save-del-btn {
+      padding: 6px 8px;
+      border-radius: 5px;
+      border: 1.5px solid #f87171;
+      background: #7f1d1d;
+      color: #fecaca;
+      font-family: 'Silkscreen', monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mode-pills, .enemy-fac-pills {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px;
+      margin-top: 4px;
+    }
+    .enemy-fac-pills {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    /* Clean Responsive Landscape Layout for Home Screen & Skirmish Setup */
+    @media (max-height: 520px) {
+      .overlay-card.home-card {
+        width: min(94vw, 740px) !important;
+        max-width: 740px !important;
+        padding: 12px 18px;
+      }
+      .home-layout-body {
+        flex-direction: row;
+        align-items: center;
+        gap: 18px;
+      }
+      .home-left-col {
+        flex: 1 1 44%;
+        align-items: center;
+      }
+      .home-right-col {
+        flex: 1 1 56%;
+      }
+      .home-nav-grid .meta-nav-btn {
+        font-size: 9.5px;
+        padding: 6px 4px;
+      }
+      .home-emblem {
+        width: 46px !important;
+        height: 46px !important;
+      }
+      .overlay-title {
+        font-size: 20px !important;
+      }
+      .overlay-card.setup-card {
+        width: min(96vw, 780px) !important;
+        max-width: 780px !important;
+        padding: 10px 14px;
+      }
+      .setup-columns {
+        display: grid;
+        grid-template-columns: 1fr 1.15fr;
+        gap: 10px;
+      }
+    }
   </style>
   
 </head>
@@ -2938,36 +3115,61 @@
     </div>
   </div>
 
-  <!-- Clean Landing Home Screen Overlay -->
+  <!-- Clean Landing Home Screen Overlay (Responsive Portrait & Landscape) -->
   <div id="title-overlay" class="overlay-backdrop">
     <div class="overlay-card home-card">
-      <img class="home-emblem" src="assets/sprites/citadel.png" alt="Citadel of Ages">
-      <h1 class="overlay-title" style="margin: 0;">CITADEL OF AGES</h1>
-      <p class="overlay-subtitle" style="margin: 0;">Turn-Based Tactical Tower Defence</p>
-      <div class="title-header-row" style="margin: 2px 0 6px;">
-        <div class="best-wave-pill" id="title-best-wave">BEST WAVE: —</div>
-        <div class="medals-pill" id="title-medals">MEDALS: 0</div>
-      </div>
+      <div class="home-layout-body">
+        <div class="home-left-col">
+          <img class="home-emblem" src="assets/sprites/citadel.png" alt="Citadel of Ages">
+          <h1 class="overlay-title" style="margin: 0;">CITADEL OF AGES</h1>
+          <p class="overlay-subtitle" style="margin: 0;">Turn-Based Tactical Tower Defence</p>
+          <div class="title-header-row" style="margin: 2px 0 4px; flex-wrap: wrap; justify-content: center; gap: 6px;">
+            <div class="rank-pill" id="title-rank">🔰 RECRUIT</div>
+            <div class="best-wave-pill" id="title-best-wave">BEST WAVE: —</div>
+            <div class="medals-pill" id="title-medals">MEDALS: 0</div>
+          </div>
+          <div class="home-map-box">
+            <canvas id="home-map-preview" width="80" height="80"></canvas>
+            <div class="home-map-info">
+              <span class="home-map-title" id="home-map-name">RIVER CROSSING</span>
+              <span class="home-map-sub" id="home-map-sub">Rome vs Raiders • Defense • 10×10</span>
+            </div>
+          </div>
+        </div>
 
-      <div class="title-cta-group" style="width: 100%;">
-        <button id="btn-continue" class="cta-btn continue-btn hud-hidden" type="button" disabled>CONTINUE BATTLE</button>
-        <div id="saved-battle-meta" class="save-meta-note hud-hidden"></div>
-        <button id="btn-open-skirmish" class="cta-btn" type="button">PLAY SKIRMISH</button>
-        <div class="home-nav-grid">
-          <button id="btn-campaign" class="meta-nav-btn campaign-btn" type="button">
-            <span>CAMPAIGN</span>
-            <span class="meta-nav-sub" id="btn-campaign-sub">★ 0/15</span>
-          </button>
-          <button id="btn-legends" class="meta-nav-btn legends-btn" type="button">
-            <span>LEGENDS</span>
-            <span class="meta-nav-sub" id="btn-legends-sub">0M • 0/5</span>
-          </button>
-          <button id="btn-codex" class="meta-nav-btn" type="button" style="background: linear-gradient(180deg, #164e63 0%, #0f3645 100%); border-color: #7dd3fc; color: #f0f9ff;">
-            <span>CODEX ?</span>
-            <span class="meta-nav-sub">GUIDE</span>
-          </button>
+        <div class="home-right-col">
+          <div class="title-cta-group" style="width: 100%;">
+            <button id="btn-continue" class="cta-btn continue-btn hud-hidden" type="button" disabled>CONTINUE BATTLE</button>
+            <div id="saved-battle-meta" class="save-meta-note hud-hidden"></div>
+            <button id="btn-save-history" class="cta-btn secondary-btn hud-hidden" type="button" style="min-height: 36px; font-size: 10.5px;">SAVE HISTORY (0)</button>
+            <button id="btn-open-skirmish" class="cta-btn" type="button">PLAY SKIRMISH</button>
+            <div class="home-nav-grid">
+              <button id="btn-campaign" class="meta-nav-btn campaign-btn" type="button">
+                <span>CAMPAIGN</span>
+                <span class="meta-nav-sub" id="btn-campaign-sub">★ 0/15</span>
+              </button>
+              <button id="btn-legends" class="meta-nav-btn legends-btn" type="button">
+                <span>LEGENDS</span>
+                <span class="meta-nav-sub" id="btn-legends-sub">0M • 0/5</span>
+              </button>
+              <button id="btn-codex" class="meta-nav-btn" type="button" style="background: linear-gradient(180deg, #164e63 0%, #0f3645 100%); border-color: #7dd3fc; color: #f0f9ff;">
+                <span>CODEX ?</span>
+                <span class="meta-nav-sub">GUIDE</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Multi-Slot Save History Modal -->
+  <div id="saves-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="Save History">
+    <div class="overlay-card" style="width: min(92vw, 460px);">
+      <h2 class="overlay-title">SAVE HISTORY</h2>
+      <p class="overlay-subtitle" style="margin-bottom: 6px;">Choose any saved battle to resume.</p>
+      <div class="saves-list" id="saves-list"></div>
+      <button id="btn-saves-close" class="doctrine-cancel" type="button">BACK</button>
     </div>
   </div>
 
@@ -2978,24 +3180,30 @@
       <div class="setup-columns">
         <div class="setup-section">
           <div class="setup-label-row">
-            <span class="setup-label">1. CIVILISATION (5)</span>
+            <span class="setup-label">1. YOUR CIVILISATION (5)</span>
           </div>
-          <div class="faction-grid" id="faction-cards" role="radiogroup" aria-label="Select Civilisation" style="max-height: 175px; overflow-y: auto;"></div>
+          <div class="faction-grid" id="faction-cards" role="radiogroup" aria-label="Select Civilisation" style="max-height: 155px; overflow-y: auto;"></div>
+
+          <div class="setup-label-row" style="margin-top: 8px;">
+            <span class="setup-label">2. ENEMY FACTION (WAR)</span>
+          </div>
+          <div class="enemy-fac-pills" id="enemy-faction-pills" role="radiogroup" aria-label="Select Enemy Faction"></div>
         </div>
 
         <div style="display: flex; flex-direction: column; gap: 8px;">
           <div class="setup-section">
             <div class="setup-label-row">
-              <span class="setup-label">2. SKIRMISH MAP (10)</span>
+              <span class="setup-label">3. SKIRMISH MAP (10)</span>
             </div>
-            <div class="map-grid" id="map-cards" role="radiogroup" aria-label="Select Map" style="max-height: 175px;"></div>
+            <div class="map-grid" id="map-cards" role="radiogroup" aria-label="Select Map" style="max-height: 145px;"></div>
           </div>
 
           <div class="setup-section">
             <div class="setup-label-row">
-              <span class="setup-label">3. DIFFICULTY &amp; WAVES</span>
-              <span class="setup-hint" id="difficulty-hint">Balanced challenge</span>
+              <span class="setup-label">4. MODE &amp; AI DIFFICULTY</span>
+              <span class="setup-hint" id="difficulty-hint">AI Bot Normal</span>
             </div>
+            <div class="mode-pills" id="mode-pills" role="radiogroup" aria-label="Select Game Mode"></div>
             <div class="difficulty-pills" id="difficulty-pills" role="radiogroup" aria-label="Select Difficulty"></div>
             <div class="wave-pills" id="wave-pills" role="radiogroup" aria-label="Select Wave Duration"></div>
             <div class="fog-toggle-row">

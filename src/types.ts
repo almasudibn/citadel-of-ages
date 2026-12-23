@@ -3,6 +3,8 @@ export type TerrainType = 'grass' | 'forest' | 'hills' | 'road' | 'water' | 'bri
 export type Faction = 'player' | 'enemy';
 
 export type PlayerFactionId = 'rome' | 'greece' | 'persia' | 'egypt' | 'nusantara';
+export type EnemyFactionId = 'raiders' | PlayerFactionId;
+export type GameMode = 'defense' | 'conquest';
 export type MapId =
   | 'river_crossing'
   | 'mountain_pass'
@@ -19,6 +21,8 @@ export type DifficultyId = 'casual' | 'standard' | 'commander';
 
 export interface BattleSetupConfig {
   faction: PlayerFactionId;
+  enemyFaction?: EnemyFactionId;
+  gameMode?: GameMode;
   mapId: MapId;
   difficulty: DifficultyId;
   campaignStage?: number | null;
@@ -96,6 +100,8 @@ export type PlayerUnitKind =
   | 'skeleton'
   | 'cavalry'
   | 'war_elephant'
+  | 'mobile_catapult'
+  | 'sky_guardian'
   | 'commander';
 export type EnemyUnitKind =
   | 'raider'
@@ -253,6 +259,28 @@ export interface BarricadeData {
   row: number;
   hp: number;
   maxHp: number;
+  level?: 1 | 2;
+}
+
+export interface EnemyFortressData {
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+  name?: string;
+  faction?: EnemyFactionId;
+}
+
+export interface SaveSlotSummary {
+  id: string;
+  savedAt: number;
+  summary: string;
+  faction: PlayerFactionId;
+  enemyFaction: EnemyFactionId;
+  gameMode: GameMode;
+  mapName: string;
+  waveText: string;
+  turn: number;
 }
 
 export type BarrelLootType = 'gold' | 'atk_buff' | 'heal';
@@ -287,6 +315,18 @@ export interface RelicData {
 export type ActiveMenuState =
   | { type: 'build'; col: number; row: number; terrainLabel: string; hasHillBonus: boolean }
   | { type: 'barricade'; col: number; row: number }
+  | {
+      type: 'barricade_upgrade';
+      barricadeId: string;
+      col: number;
+      row: number;
+      level: 1 | 2;
+      hp: number;
+      maxHp: number;
+      upgradeGoldCost: number;
+      upgradeWoodCost: number;
+      sellWoodRefund: number;
+    }
   | {
       type: 'tower';
       towerId: string;
@@ -346,6 +386,8 @@ export interface BattleSaveData {
   wood: number;
   era: EraId;
   playerFaction: PlayerFactionId;
+  enemyFaction?: EnemyFactionId;
+  gameMode?: GameMode;
   mapId: MapId;
   difficulty: DifficultyId;
   endlessMode: boolean;
@@ -372,6 +414,8 @@ export interface BattleSaveData {
   rallyCryCooldown?: number;
   trapsTriggered?: number;
   villagesCaptured?: number;
+  saveSlotId?: string;
+  enemyFortress?: EnemyFortressData | null;
   commanderDeaths?: number;
   commanderLastLevel?: number;
   commanderLastXp?: number;
@@ -391,6 +435,8 @@ export interface HudSnapshot {
   totalCampaignStars: number;
   unlockedAchievementsCount: number;
   playerFaction: PlayerFactionId;
+  enemyFaction?: EnemyFactionId;
+  gameMode?: GameMode;
   mapId: MapId;
   difficulty: DifficultyId;
   nextWaveIn: number;
@@ -451,6 +497,13 @@ export interface HudSnapshot {
   tutorialStep: 0 | 1 | 2 | 3;
   offscreenEnemyCount: number;
   offscreenEnemyDir: 'N' | 'S' | 'E' | 'W' | null;
+  commanderSkillName: string;
+  commanderSkillDesc: string;
+  empireRank: { title: string; badge: string };
+  saveSlots: SaveSlotSummary[];
+  enemyFortressHp: number;
+  enemyFortressMaxHp: number;
+  livingEnemiesCount: number;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

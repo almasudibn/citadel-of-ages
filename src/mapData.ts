@@ -4,6 +4,7 @@ import {
   BonusCardId,
   ClassicalDoctrine,
   DifficultyId,
+  EnemyFactionId,
   EnemyUnitKind,
   EraDoctrine,
   EraId,
@@ -71,6 +72,20 @@ export const REPAIR_WOOD_COST = 15;
 export const REPAIR_HEAL_AMOUNT = 25;
 export const BARRICADE_WOOD_COST = 20;
 export const BARRICADE_MAX_HP = 40;
+export const STONE_GATE_WOOD_COST = 35;
+export const STONE_GATE_GOLD_COST = 25;
+export const STONE_GATE_MAX_HP = 120;
+export const ENEMY_FORTRESS_MAX_HP = 180;
+
+export function getEmpireRank(bestWave: number, medals: number): { title: string; badge: string } {
+  const score = bestWave * 12 + medals;
+  if (score >= 900) return { title: 'IMMORTAL', badge: '👑' };
+  if (score >= 550) return { title: 'EMPEROR', badge: '🏛' };
+  if (score >= 320) return { title: 'WARLORD', badge: '⚔' };
+  if (score >= 160) return { title: 'STRATEGOS', badge: '🛡' };
+  if (score >= 60) return { title: 'CENTURION', badge: '🎖' };
+  return { title: 'RECRUIT', badge: '🔰' };
+}
 
 // Great Wonder constants (Iron Age unique structure)
 export const WONDER_GOLD_COST = 200;
@@ -196,7 +211,90 @@ export interface PlayerFactionConfig {
   primaryColor: number;
   secondaryColor: number;
   passiveShort: string;
+  commanderName: string;
+  commanderTextureKey: string;
+  commanderSkillName: string;
+  commanderSkillDesc: string;
+  mobileCatapultName: string;
+  skyGuardianName: string;
+  unitTint: number;
 }
+
+export interface EnemyFactionConfig {
+  id: EnemyFactionId;
+  name: string;
+  shortTag: string;
+  primaryHex: string;
+  primaryColor: number;
+  unitPrefix: string;
+  fortressName: string;
+}
+
+export const ENEMY_FACTION_ORDER: EnemyFactionId[] = [
+  'raiders',
+  'rome',
+  'greece',
+  'persia',
+  'egypt',
+  'nusantara',
+];
+
+export const ENEMY_FACTIONS: Record<EnemyFactionId, EnemyFactionConfig> = {
+  raiders: {
+    id: 'raiders',
+    name: 'Raiders',
+    shortTag: 'RAID',
+    primaryHex: '#dc2626',
+    primaryColor: 0xdc2626,
+    unitPrefix: 'Raider',
+    fortressName: 'Raider War Keep',
+  },
+  rome: {
+    id: 'rome',
+    name: 'Rome',
+    shortTag: 'ROME',
+    primaryHex: '#b91c1c',
+    primaryColor: 0xb91c1c,
+    unitPrefix: 'Roman',
+    fortressName: 'Roman Castrum',
+  },
+  greece: {
+    id: 'greece',
+    name: 'Greece',
+    shortTag: 'GREECE',
+    primaryHex: '#2563eb',
+    primaryColor: 0x2563eb,
+    unitPrefix: 'Spartan',
+    fortressName: 'Hellenic Citadel',
+  },
+  persia: {
+    id: 'persia',
+    name: 'Persia',
+    shortTag: 'PERSIA',
+    primaryHex: '#9333ea',
+    primaryColor: 0x9333ea,
+    unitPrefix: 'Persian',
+    fortressName: 'Persian Bastion',
+  },
+  egypt: {
+    id: 'egypt',
+    name: 'Egypt',
+    shortTag: 'EGYPT',
+    primaryHex: '#0d9488',
+    primaryColor: 0x0d9488,
+    unitPrefix: 'Pharaoh',
+    fortressName: 'Solar Obelisk',
+  },
+  nusantara: {
+    id: 'nusantara',
+    name: 'Nusantara',
+    shortTag: 'NUSA',
+    primaryHex: '#d97706',
+    primaryColor: 0xd97706,
+    unitPrefix: 'Majapahit',
+    fortressName: 'Kraton Fortress',
+  },
+};
 
 export const PLAYER_FACTION_ORDER: PlayerFactionId[] = [
   'rome',
@@ -235,6 +333,13 @@ export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
     primaryColor: 0xb91c1c,
     secondaryColor: 0xfbbf24,
     passiveShort: 'Towers & Barricades +25% HP, -15% Wood',
+    commanderName: 'Centurion Maximus',
+    commanderTextureKey: 'cmd_rome',
+    commanderSkillName: 'TESTUDO ORDER',
+    commanderSkillDesc: 'Allies within 2 tiles heal +14 HP, gain +20% ATK & Shield Wall',
+    mobileCatapultName: 'Roman Onager',
+    skyGuardianName: 'Imperial Eagle',
+    unitTint: 0xffe4e6,
   },
   greece: {
     id: 'greece',
@@ -246,6 +351,13 @@ export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
     primaryColor: 0x1d4ed8,
     secondaryColor: 0xf8fafc,
     passiveShort: 'Adj. Hoplites +25% DEF • Eras -15% cost',
+    commanderName: 'Strategos Leonidas',
+    commanderTextureKey: 'cmd_greece',
+    commanderSkillName: 'SPARTAN RALLY',
+    commanderSkillDesc: 'Allies within 2 tiles gain +35% ATK & +10 HP',
+    mobileCatapultName: 'Greek Lithobolos',
+    skyGuardianName: 'Pegasus Lancer',
+    unitTint: 0xdbeafe,
   },
   persia: {
     id: 'persia',
@@ -257,6 +369,13 @@ export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
     primaryColor: 0x7e22ce,
     secondaryColor: 0xfbbf24,
     passiveShort: '+25% Gold/turn • Archers & Cavalry +1 MOV',
+    commanderName: 'Shah Cyrus',
+    commanderTextureKey: 'cmd_persia',
+    commanderSkillName: 'GOLDEN VOLLEY',
+    commanderSkillDesc: 'Allies within 2 tiles gain +25% ATK + instant +35 Gold war chest',
+    mobileCatapultName: 'Persian Mangonel',
+    skyGuardianName: 'Simurgh Rider',
+    unitTint: 0xf3e8ff,
   },
   egypt: {
     id: 'egypt',
@@ -268,6 +387,13 @@ export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
     primaryColor: 0x0f766e,
     secondaryColor: 0xfacc15,
     passiveShort: '+35% Relic/Ruin loot • Watchtowers burn',
+    commanderName: 'Pharaoh Ramses',
+    commanderTextureKey: 'cmd_egypt',
+    commanderSkillName: 'SOLAR WRATH',
+    commanderSkillDesc: 'Burns all enemies within 3 tiles (14 DMG + Burn) & buffs allies',
+    mobileCatapultName: 'Sun Thrower',
+    skyGuardianName: 'Horus Falcon',
+    unitTint: 0xccfbf1,
   },
   nusantara: {
     id: 'nusantara',
@@ -279,6 +405,13 @@ export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
     primaryColor: 0x991b1b,
     secondaryColor: 0xf59e0b,
     passiveShort: '+25% Forest/Bridge DEF • Elephant Classical (85G)',
+    commanderName: 'Mahapatih Gajah Mada',
+    commanderTextureKey: 'cmd_nusantara',
+    commanderSkillName: 'SUMPAH PALAPA',
+    commanderSkillDesc: 'Refreshes actions & grants +25% ATK +12 HP to allies within 2 tiles',
+    mobileCatapultName: 'Majapahit Cetbang',
+    skyGuardianName: 'Garuda Knight',
+    unitTint: 0xfef3c7,
   },
 };
 
@@ -296,22 +429,22 @@ export const DIFFICULTY_ORDER: DifficultyId[] = ['casual', 'standard', 'commande
 export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   casual: {
     id: 'casual',
-    label: 'Casual',
-    shortDesc: 'Enemies -20% HP',
+    label: 'Easy',
+    shortDesc: 'AI Bot Easy • Enemies -20% HP',
     hpMult: 0.8,
     atkMult: 1.0,
   },
   standard: {
     id: 'standard',
-    label: 'Standard',
-    shortDesc: 'Balanced challenge',
+    label: 'Normal',
+    shortDesc: 'AI Bot Normal • Balanced',
     hpMult: 1.0,
     atkMult: 1.0,
   },
   commander: {
     id: 'commander',
-    label: 'Commander',
-    shortDesc: 'Enemies +25% HP, +15% ATK',
+    label: 'Hard',
+    shortDesc: 'AI Bot Hard • +25% HP, +15% ATK',
     hpMult: 1.25,
     atkMult: 1.15,
   },
@@ -1268,6 +1401,8 @@ export const RECRUITABLE_UNIT_ORDER: PlayerUnitKind[] = [
   'sorceress',
   'cavalry',
   'war_elephant',
+  'mobile_catapult',
+  'sky_guardian',
 ];
 
 export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint> = {
@@ -1397,6 +1532,36 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     textureKey: 'skeleton',
     iconPath: 'assets/sprites/skeleton.png',
     shortDesc: 'Summoned Undead Warrior',
+  },
+  mobile_catapult: {
+    kind: 'mobile_catapult',
+    name: 'Field Catapult',
+    maxHp: 46,
+    atk: 24,
+    moveRange: 2,
+    attackRange: 3,
+    armour: 0.1,
+    cost: 95,
+    minEra: 'iron',
+    recruitable: true,
+    textureKey: 'mobile_catapult',
+    iconPath: 'assets/sprites/mobile_catapult.png',
+    shortDesc: 'HP 46 • RNG 3 • Splash AoE (Move OR Fire)',
+  },
+  sky_guardian: {
+    kind: 'sky_guardian',
+    name: 'Sky Guardian',
+    maxHp: 44,
+    atk: 19,
+    moveRange: 4,
+    attackRange: 2,
+    armour: 0.1,
+    cost: 115,
+    minEra: 'iron',
+    recruitable: true,
+    textureKey: 'sky_guardian',
+    iconPath: 'assets/sprites/sky_guardian.png',
+    shortDesc: 'HP 44 • Flying • MOV 4 • Anti-Air',
   },
 };
 

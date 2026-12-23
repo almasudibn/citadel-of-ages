@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { createAudio, type AudioManager } from './lib/pillowfortAudioShim';
+import type { PlayerFactionId } from './types';
 
 export type SfxKey =
   | 'select'
@@ -65,6 +66,7 @@ export class GameAudio {
   private musicEnabled = readBoolPref(MUSIC_PREF_KEY, true);
   private sfxEnabled = readBoolPref(SFX_PREF_KEY, true);
   private bgmMood: BgmMood = 'title';
+  private activeFaction: PlayerFactionId = 'rome';
   private bgmTimer: number | null = null;
   private bgmStep = 0;
   private bgmNextNoteTime = 0;
@@ -182,6 +184,58 @@ export class GameAudio {
     }
   }
 
+  public setActiveFaction(faction: PlayerFactionId): void {
+    if (this.activeFaction === faction) return;
+    this.activeFaction = faction;
+    const wasPlaying = this.bgmUnlocked && this.canPlayMusic();
+    this.stopBgmLoop();
+    if (wasPlaying) {
+      this.startBgmLoop();
+    }
+  }
+
+  public playFactionHorn(faction: PlayerFactionId): void {
+    if (!this.isSfxEnabled()) return;
+    const ctx = this.mgr.context;
+    const out = this.mgr.sfxGain;
+    if (!ctx || !out || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    if (faction === 'nusantara') {
+      // Deep Nusantara Bronze Gong + Slendro metallic chime
+      this.playTone(ctx, out, 'sine', 98, 92, t, 0.72, 0.36, 0.01);
+      this.playTone(ctx, out, 'triangle', 196, 194, t, 0.52, 0.2, 0.01);
+      const slendro = [523.25, 587.33, 659.25, 783.99];
+      slendro.forEach((f, idx) => {
+        this.playTone(ctx, out, 'triangle', f, f, t + 0.06 + idx * 0.07, 0.22, 0.16, 0.004);
+      });
+    } else if (faction === 'egypt') {
+      // Egyptian Sistrum shimmer + Phrygian desert horn
+      this.playNoise(ctx, out, 'highpass', 3600, 6200, 2.0, t, 0.14, 0.16);
+      const notes = [329.63, 349.23, 440, 493.88];
+      notes.forEach((f, idx) => {
+        this.playTone(ctx, out, 'sine', f, f * 1.01, t + idx * 0.075, 0.24, 0.18, 0.01);
+      });
+    } else if (faction === 'persia') {
+      // Persian Hijaz brass + darbuka pulse
+      this.playTone(ctx, out, 'sine', 165, 70, t, 0.09, 0.28, 0.004);
+      this.playTone(ctx, out, 'sine', 210, 95, t + 0.09, 0.07, 0.22, 0.004);
+      const hijaz = [293.66, 311.13, 369.99, 440];
+      hijaz.forEach((f, idx) => {
+        this.playTone(ctx, out, 'sawtooth', f, f, t + 0.05 + idx * 0.07, 0.18, 0.12, 0.008);
+      });
+    } else if (faction === 'greece') {
+      // Greek Spartan War Trumpet (Salpinx)
+      const notes = [440, 587.33, 659.25, 880];
+      notes.forEach((f, idx) => {
+        this.playTone(ctx, out, 'square', f, f, t + idx * 0.065, 0.16, 0.12, 0.006);
+        this.playTone(ctx, out, 'triangle', f * 0.5, f * 0.5, t + idx * 0.065, 0.16, 0.15, 0.006);
+      });
+    } else {
+      // Roman Cornu brass fanfare
+      this.synthRallyCry(ctx, out, t, 1.0);
+    }
+  }
+
   public toggleMusic(): boolean {
     this.unlockAudio();
     if (this.isHostMuted()) {
@@ -251,8 +305,13 @@ export class GameAudio {
   }
 
   private startBgmLoop(): void {
-    // Prefer custom colossal BGM track (assets/audio/bgm_tactical.mp3) when available
-    if (!this.bgmCustomFailed && typeof Audio !== 'undefined') {
+    // Rome & Title use custom colossal BGM track (assets/audio/bgm_tactical.mp3);
+    // other factions use their own distinct musical scales & percussion motifs!
+    if (
+      this.activeFaction === 'rome' &&
+      !this.bgmCustomFailed &&
+      typeof Audio !== 'undefined'
+    ) {
       if (!this.bgmElement) {
         this.bgmElement = new Audio('assets/audio/bgm_tactical.mp3');
         this.bgmElement.loop = true;
@@ -269,6 +328,9 @@ export class GameAudio {
         });
       }
       return;
+    }
+    if (this.bgmElement && !this.bgmElement.paused) {
+      this.bgmElement.pause();
     }
     if (this.bgmTimer !== null) return;
     const ctx = this.mgr.context;
@@ -323,6 +385,84 @@ export class GameAudio {
   }
 
   private scheduleBgmStep(ctx: AudioContext, out: AudioNode, step: number, t: number): void {
+    // Faction-specific musical motifs for Nusantara, Egypt, Persia, Greece
+    if (this.bgmMood !== 'boss' && this.activeFaction === 'nusantara') {
+      // Slendro pentatonic bronze gamelan + kendang + deep gong
+      const slendro = [
+        261.63, 293.66, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66,
+        261.63, 329.63, 392.0, 440.0, 523.25, 440.0, 392.0, 329.63,
+      ];
+      const f = slendro[step % 16];
+      this.playBgmPluck(ctx, out, f, t, 0.34, 0.13, 'triangle', 1800);
+      if (step % 2 === 0) {
+        this.playBgmPluck(ctx, out, f * 2, t, 0.18, 0.05, 'sine', 2400);
+      }
+      if (step % 16 === 0) {
+        // Deep bronze gong
+        this.playTone(ctx, out, 'sine', 98, 95, t, 0.95, 0.24, 0.015);
+      }
+      if (step % 4 === 0 || step % 8 === 6) {
+        // Kendang drum
+        this.playBgmDrum(ctx, out, t, 155, 72, 0.12, 0.18);
+      }
+      return;
+    }
+
+    if (this.bgmMood !== 'boss' && this.activeFaction === 'egypt') {
+      // Egyptian Phrygian Dominant harp + sistrum + desert flute
+      const egyptScale = [
+        293.66, 311.13, 369.99, 392.0, 440.0, 392.0, 369.99, 311.13,
+        293.66, 0, 369.99, 440.0, 466.16, 440.0, 369.99, 293.66,
+      ];
+      const f = egyptScale[step % 16];
+      if (f > 0) this.playBgmPluck(ctx, out, f, t, 0.32, 0.12, 'triangle', 1500);
+      if (step % 4 === 2) {
+        this.playNoise(ctx, out, 'highpass', 3800, 5800, 2.2, t, 0.06, 0.05);
+      }
+      if (step % 8 === 0) {
+        this.playBgmDrum(ctx, out, t, 125, 55, 0.16, 0.18);
+      }
+      if (step === 0 || step === 8 || step === 16 || step === 24) {
+        const flute = [587.33, 622.25, 739.99, 587.33][Math.floor(step / 8) % 4];
+        this.playBgmFlute(ctx, out, flute, t, 0.55, 0.09);
+      }
+      return;
+    }
+
+    if (this.bgmMood !== 'boss' && this.activeFaction === 'persia') {
+      // Persian Hijaz oud + darbuka rhythm
+      const persiaScale = [
+        220.0, 233.08, 277.18, 293.66, 329.63, 293.66, 277.18, 233.08,
+        220.0, 277.18, 329.63, 349.23, 329.63, 293.66, 277.18, 220.0,
+      ];
+      const f = persiaScale[step % 16];
+      this.playBgmPluck(ctx, out, f, t, 0.24, 0.12, 'sawtooth', 980);
+      if (step % 4 === 0 || step % 8 === 3 || step % 8 === 6) {
+        this.playBgmDrum(ctx, out, t, step % 4 === 0 ? 130 : 210, 62, 0.11, 0.2);
+      }
+      if (step % 16 === 0 || step % 16 === 8) {
+        this.playBgmHorn(ctx, out, step % 16 === 0 ? 220 : 277.18, t, 0.55, 0.09);
+      }
+      return;
+    }
+
+    if (this.bgmMood !== 'boss' && this.activeFaction === 'greece') {
+      // Greek Dorian lyre + Spartan marching drum
+      const dorian = [
+        293.66, 329.63, 349.23, 392.0, 440.0, 493.88, 440.0, 392.0,
+        349.23, 329.63, 293.66, 392.0, 440.0, 349.23, 329.63, 293.66,
+      ];
+      const f = dorian[step % 16];
+      this.playBgmPluck(ctx, out, f, t, 0.34, 0.12, 'triangle', 1600);
+      if (step % 4 === 0) {
+        this.playBgmDrum(ctx, out, t, 118, 48, 0.16, 0.22);
+      }
+      if (step === 0 || step === 12 || step === 20) {
+        this.playBgmFlute(ctx, out, step === 12 ? 659.25 : 587.33, t, 0.48, 0.1);
+      }
+      return;
+    }
+
     if (this.bgmMood === 'boss') {
       // Intense Boss Wave: driving war drums, urgent D Phrygian/minor ostinato, brass hits
       const ostinato = [

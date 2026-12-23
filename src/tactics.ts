@@ -20,6 +20,7 @@ import {
   BarrelData,
   CapturePointData,
   ClassicalDoctrine,
+  EnemyFortressData,
   PlayerFactionId,
   RelicData,
   SpikeTrapData,
@@ -163,8 +164,8 @@ export function getEffectiveAttackPower(
   if (target && units && unit.faction === 'player' && isFlankedByPlayer(target, units)) {
     base = Math.round(base * (1 + FLANKING_ATK_BONUS));
   }
-  // Defenders of the Gates Anti-Air (+40% ATK for Archers/Sorceress vs flying Sky Raiders)
-  if (target?.isFlying && (unit.kind === 'archer' || unit.kind === 'sorceress')) {
+  // Defenders of the Gates Anti-Air (+40% ATK for Archers/Sorceress/Sky Guardians vs flying Sky Raiders)
+  if (target?.isFlying && (unit.kind === 'archer' || unit.kind === 'sorceress' || unit.kind === 'sky_guardian')) {
     base = Math.round(base * (1 + ANTI_AIR_ATK_BONUS));
   }
   return base;
@@ -427,7 +428,7 @@ export function getReachableTiles(
       const nr = row + d.row;
       if (!isInsideGrid(nc, nr)) continue;
       if (isCitadelTile(nc, nr)) continue;
-      if (!isTilePassable(nc, nr)) continue;
+      if (!unit.isFlying && !isTilePassable(nc, nr)) continue;
 
       const nIdx = cellIndex(nc, nr);
       if (blocked[nIdx] !== 0) continue;
@@ -448,7 +449,7 @@ export function getReachableTiles(
 }
 
 export interface AttackTarget {
-  type: 'unit' | 'barrel';
+  type: 'unit' | 'barrel' | 'fortress';
   id: string;
   col: number;
   row: number;
@@ -458,7 +459,8 @@ export function getAttackTargets(
   unit: UnitData,
   units: UnitData[],
   barrels: BarrelData[],
-  weather: WeatherType = 'clear'
+  weather: WeatherType = 'clear',
+  enemyFortress?: EnemyFortressData | null
 ): AttackTarget[] {
   if (unit.hasAttacked || unit.kind === 'priestess' || unit.attackRange <= 0) return [];
   const range = getEffectiveAttackRange(unit, weather);
@@ -474,6 +476,18 @@ export function getAttackTargets(
   }
 
   if (unit.faction === 'player') {
+    if (enemyFortress && enemyFortress.hp > 0) {
+      if (
+        manhattan({ col: unit.col, row: unit.row }, { col: enemyFortress.col, row: enemyFortress.row }) <= range
+      ) {
+        targets.push({
+          type: 'fortress',
+          id: 'enemy_fortress',
+          col: enemyFortress.col,
+          row: enemyFortress.row,
+        });
+      }
+    }
     for (const b of barrels) {
       if (b.hp <= 0) continue;
       if (manhattan({ col: unit.col, row: unit.row }, { col: b.col, row: b.row }) <= range) {
