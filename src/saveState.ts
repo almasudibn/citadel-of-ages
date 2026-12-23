@@ -400,7 +400,7 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
     typeof d.campaignStage === 'number' &&
     Number.isInteger(d.campaignStage) &&
     d.campaignStage >= 1 &&
-    d.campaignStage <= 5
+    d.campaignStage <= 10
       ? d.campaignStage
       : null;
   const maxWaves =

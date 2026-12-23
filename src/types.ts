@@ -51,6 +51,8 @@ export interface CampaignStageConfig {
   biomeLabel: string;
   accentHex: string;
   briefing: string;
+  enemyFaction?: EnemyFactionId;
+  gameMode?: GameMode;
 }
 
 export interface MetaUpgradeConfig {

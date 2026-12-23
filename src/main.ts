@@ -483,7 +483,7 @@ async function boot(): Promise<void> {
     titleBestWave.textContent =
       snap.bestWave > 0 ? `BEST WAVE: ${snap.bestWave}` : 'BEST WAVE: —';
     titleMedals.textContent = `MEDALS: ${snap.medals}`;
-    btnCampaignSub.textContent = `★ ${snap.totalCampaignStars}/15 STARS`;
+    btnCampaignSub.textContent = `★ ${snap.totalCampaignStars}/30 STARS`;
     btnLegendsSub.textContent = `${snap.medals} MEDALS • ${snap.unlockedAchievementsCount}/5`;
 
     const m = MAPS[snap.mapId];

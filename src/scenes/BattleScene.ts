@@ -1144,6 +1144,8 @@ export class BattleScene extends Phaser.Scene {
     if (stage > prog.unlockedStage) return false;
     this.startNewGame({
       faction: this.playerFaction,
+      enemyFaction: cfg.enemyFaction ?? 'raiders',
+      gameMode: cfg.gameMode ?? 'defense',
       difficulty: this.difficulty,
       mapId: cfg.mapId,
       campaignStage: cfg.stage,
@@ -3691,10 +3693,11 @@ export class BattleScene extends Phaser.Scene {
                 : 0;
               const isFlank = isFlankedByPlayer(enemy, this.units);
               const isCharge = selUnit.kind === 'cavalry' && (selUnit.movedTilesThisTurn ?? 0) >= 2;
+              const isAimed = selUnit.kind === 'archer' && !selUnit.hasMoved;
               const isAir =
                 Boolean(enemy.isFlying) &&
                 (selUnit.kind === 'archer' || selUnit.kind === 'sorceress' || selUnit.kind === 'sky_guardian');
-              const comboTag = isAir ? ' AIR' : isCharge ? ' CHG' : isFlank ? ' FLANK' : '';
+              const comboTag = isAir ? ' AIR' : isCharge ? ' CHG' : isAimed ? ' AIM' : isFlank ? ' FLANK' : '';
               const labelText = isKill
                 ? `KILL! -${damage}`
                 : willCounter
@@ -6061,7 +6064,8 @@ export class BattleScene extends Phaser.Scene {
     } else {
       gameAudio.playSfx(attacker.kind === 'war_elephant' ? 'knockback' : 'sword_clash');
       this.playLunge(attacker.id, toPos.x, toPos.y, () => {
-        this.spawnSlashEffect(toPos.x, toPos.y, attacker.kind === 'war_elephant' ? 0xf59e0b : 0xfde047);
+        const facColor = PLAYER_FACTIONS[this.playerFaction].secondaryColor;
+        this.spawnSlashEffect(toPos.x, toPos.y, attacker.kind === 'war_elephant' ? 0xf59e0b : facColor);
         finishImpact();
       });
     }
@@ -6419,6 +6423,18 @@ export class BattleScene extends Phaser.Scene {
           this.gold += 30;
           this.wood += 20;
           this.spawnFloatingText(pos.x, pos.y - 52, 'BOSS BOUNTY +30G +20W!', '#fbbf24', 180);
+        }
+        if (defender.isBoss) {
+          // Morale Surge: defeating an Enemy Boss/Commander heals all living player units +15 HP!
+          for (const ally of this.units) {
+            if (ally.hp > 0 && ally.faction === 'player') {
+              ally.hp = Math.min(ally.maxHp, ally.hp + 15);
+              this.refreshUnitVisual(ally);
+              const ap = this.tileToScreen(ally.col, ally.row);
+              this.spawnBurst(ap.x, ap.y, 0xfacc15, 6);
+            }
+          }
+          gameEvents.emit('banner', { text: 'BOSS SLAIN — MORALE SURGE (+15 HP ALL ALLIES)!', kind: 'era' });
         }
 
         // Multi-Kill Streak Bonus during Player Turn!

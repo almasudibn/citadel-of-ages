@@ -164,6 +164,10 @@ export function getEffectiveAttackPower(
       base = Math.round(base * (1 + RAIN_MELEE_ATK_BONUS));
     }
   }
+  // Ancient Empires Archer Aimed Shot (+20% ATK when firing without moving first!)
+  if (unit.kind === 'archer' && unit.faction === 'player' && !unit.hasMoved) {
+    base = Math.round(base * 1.2);
+  }
   // 0 A.D. Cavalry Charge (+35% ATK after moving 2+ tiles this turn)
   if (unit.kind === 'cavalry' && (unit.movedTilesThisTurn ?? 0) >= 2) {
     base = Math.round(base * (1 + CAVALRY_CHARGE_BONUS));
@@ -544,7 +548,7 @@ export function getHealTargets(unit: UnitData, units: UnitData[]): UnitData[] {
       other.hp > 0 &&
       other.faction === 'player' &&
       other.id !== unit.id &&
-      manhattan({ col: unit.col, row: unit.row }, { col: other.col, row: other.row }) === 1 &&
+      manhattan({ col: unit.col, row: unit.row }, { col: other.col, row: other.row }) <= 2 &&
       (other.hp < other.maxHp || (other.burnTurns ?? 0) > 0)
   );
 }
@@ -936,6 +940,16 @@ export function chooseEnemyMove(
       enemy.moveRange - ((enemy.slowTurns ?? 0) > 0 ? 1 : 0)
     );
     if (steps >= enemyEffectiveMove) continue;
+
+    // Phalanx Zone of Control (ZoC): ground enemies entering adjacent to a Phalanx Hoplite must stop!
+    if (steps > 0 && !enemy.isFlying) {
+      const pinnedByPhalanx = playerUnits.some(
+        (pu) =>
+          pu.inPhalanx &&
+          manhattan({ col: pu.col, row: pu.row }, { col: curCol, row: curRow }) === 1
+      );
+      if (pinnedByPhalanx) continue;
+    }
 
     for (const d of DIRS) {
       const nc = curCol + d.col;
