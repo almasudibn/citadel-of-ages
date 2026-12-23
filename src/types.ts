@@ -510,6 +510,8 @@ export interface HudSnapshot {
   enemyFortressMaxHp: number;
   livingEnemiesCount: number;
   canCallNextWave: boolean;
+  popUsed: number;
+  popCap: number;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

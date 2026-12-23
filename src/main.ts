@@ -169,6 +169,7 @@ async function boot(): Promise<void> {
   const hudFortressHp = $('hud-fortress-hp');
   const hudGold = $('hud-gold');
   const hudWood = $('hud-wood');
+  const hudPop = $('hud-pop');
   const hudEra = $('hud-era');
   const hudPhase = $('hud-phase');
   const infoStrip = $('info-strip');
@@ -880,7 +881,7 @@ async function boot(): Promise<void> {
             ? `barricade_up:${snap.activeMenu.barricadeId}:${snap.activeMenu.level}:${snap.gold}:${snap.wood}`
             : snap.activeMenu.type === 'tower'
             ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}:${snap.activeMenu.targetPriority}`
-            : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}`;
+            : `recruit:${snap.era}:${snap.gold}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}:${snap.popUsed}/${snap.popCap}`;
 
     if (menuSig === lastContextMenuSig) {
       return;
@@ -1137,9 +1138,12 @@ async function boot(): Promise<void> {
       const srcName = snap.activeMenu.sourceName
         ? snap.activeMenu.sourceName.toUpperCase()
         : 'CITADEL';
-      ctxTitle.textContent = snap.activeMenu.origin || snap.hasRecruitSpace
-        ? `RECRUIT AT ${srcName} (SPAWNS ADJACENT)`
-        : 'CITADEL — NO ADJACENT EMPTY TILE';
+      const popFull = snap.popUsed >= snap.popCap;
+      ctxTitle.textContent = popFull
+        ? `POPULATION FULL (${snap.popUsed}/${snap.popCap}) — CAPTURE VILLAGES/MILLS!`
+        : snap.activeMenu.origin || snap.hasRecruitSpace
+          ? `RECRUIT AT ${srcName} (POP ${snap.popUsed}/${snap.popCap})`
+          : 'CITADEL — NO ADJACENT EMPTY TILE';
 
       // Ancient Empires Revive Commander option if Commander has fallen
       if (snap.commanderDead) {
@@ -1178,7 +1182,7 @@ async function boot(): Promise<void> {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'ctx-item';
-        btn.disabled = !unlocked || !canAfford || !snap.hasRecruitSpace;
+        btn.disabled = !unlocked || !canAfford || !snap.hasRecruitSpace || popFull;
 
         const costHtml = unlocked
           ? `<span class="cost-gold">${effectiveCost} GOLD</span>`
@@ -1328,6 +1332,8 @@ async function boot(): Promise<void> {
     hudHpBar.style.backgroundColor = hpPct > 35 ? '#4caf50' : '#e53935';
     hudGold.textContent = String(snap.gold);
     hudWood.textContent = String(snap.wood);
+    hudPop.textContent = `${snap.popUsed}/${snap.popCap}`;
+    hudPop.style.color = snap.popUsed >= snap.popCap ? '#fca5a5' : '#93c5fd';
     hudEra.textContent = isCompactHud
       ? snap.eraLabel.replace(/\s+Age$/i, '')
       : snap.eraLabel;

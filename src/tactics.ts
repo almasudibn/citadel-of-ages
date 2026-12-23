@@ -20,6 +20,7 @@ import {
   BarrelData,
   CapturePointData,
   ClassicalDoctrine,
+  DifficultyId,
   EnemyFactionId,
   EnemyFortressData,
   PlayerFactionId,
@@ -729,7 +730,9 @@ export function chooseEnemyMove(
   barrels: BarrelData[],
   towers: TowerData[],
   barricades: BarricadeData[] = [],
-  wonder: WonderData | null = null
+  wonder: WonderData | null = null,
+  difficulty: DifficultyId = 'standard',
+  capturePoints: CapturePointData[] = []
 ): TileCoord[] {
   if (manhattan({ col: enemy.col, row: enemy.row }, CITADEL_POS) <= enemy.attackRange) {
     return [];
@@ -839,20 +842,56 @@ export function chooseEnemyMove(
   let tail = 0;
   qIdx[tail++] = startIdx;
 
+  const playerUnits = units.filter((u) => u.hp > 0 && u.faction === 'player');
+  const playerVillages = capturePoints.filter((cp) => cp.owner === 'player');
+  const isFlanker = enemy.kind === 'raider_cavalry' || enemy.kind === 'sky_raider';
+
   const scoreTile = (col: number, row: number, idx: number): number => {
     let score = Number.isFinite(distToCitadel[idx]) ? distToCitadel[idx] : 999;
     if (manhattan({ col, row }, CITADEL_POS) <= enemy.attackRange) score -= 0.5;
+
     if (enemy.kind === 'enemy_shaman' && frontlineAllies.length > 0) {
-      // Prefer staying within 2 tiles of frontline raiders while staying slightly behind (higher distToCitadel)
+      // Prefer staying within 2 tiles of frontline raiders while staying safely behind
       let nearFrontline = false;
+      let nearInjured = false;
       let aheadOfAll = true;
       for (const ally of frontlineAllies) {
         const d = manhattan({ col, row }, { col: ally.col, row: ally.row });
-        if (d <= 2) nearFrontline = true;
+        if (d <= 2) {
+          nearFrontline = true;
+          if (ally.hp < ally.maxHp) nearInjured = true;
+        }
         if (row <= ally.row) aheadOfAll = false;
       }
-      if (nearFrontline) score -= 1.6;
-      if (aheadOfAll) score += 2.8;
+      if (nearInjured) score -= difficulty === 'commander' ? 2.6 : 1.8;
+      else if (nearFrontline) score -= 1.6;
+      if (aheadOfAll) score += difficulty === 'commander' ? 3.5 : 2.8;
+    }
+
+    // Smart AI (Normal & Hard): Focus-fire killable targets, hunt fragile backline, and steal player Villages!
+    if (difficulty !== 'casual' && enemy.kind !== 'battering_ram') {
+      const isHard = difficulty === 'commander';
+      for (const pu of playerUnits) {
+        const d = manhattan({ col, row }, { col: pu.col, row: pu.row });
+        if (d <= enemy.attackRange) {
+          const isKillable = pu.hp <= enemy.atk * 1.15;
+          const isFragile =
+            pu.kind === 'priestess' ||
+            pu.kind === 'archer' ||
+            pu.kind === 'sorceress' ||
+            pu.kind === 'mobile_catapult';
+          if (isKillable) score -= isHard ? 2.8 : 1.8;
+          if (isFragile && (isFlanker || isHard)) score -= isHard ? 2.4 : 1.5;
+          if (isHard && pu.inPhalanx && !isKillable) score += 1.0;
+        }
+      }
+      if ((isFlanker || isHard) && playerVillages.length > 0) {
+        for (const pv of playerVillages) {
+          if (pv.col === col && pv.row === row) {
+            score -= isHard ? 3.2 : 2.2;
+          }
+        }
+      }
     }
     return score;
   };

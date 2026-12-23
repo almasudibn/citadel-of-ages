@@ -27,6 +27,7 @@ import {
   ENEMY_FACTIONS,
   ENEMY_FORTRESS_MAX_HP,
   ERA_CONFIG,
+  ERA_ORDER,
   FIRE_ARROWS_BURN_DMG,
   FIRE_ARROWS_BURN_TURNS,
   FORCED_MARCH_TURNS,
@@ -3660,11 +3661,17 @@ export class BattleScene extends Phaser.Scene {
                     selUnit.inPhalanx ? 0.65 : 1
                   ).damage
                 : 0;
+              const isFlank = isFlankedByPlayer(enemy, this.units);
+              const isCharge = selUnit.kind === 'cavalry' && (selUnit.movedTilesThisTurn ?? 0) >= 2;
+              const isAir =
+                Boolean(enemy.isFlying) &&
+                (selUnit.kind === 'archer' || selUnit.kind === 'sorceress' || selUnit.kind === 'sky_guardian');
+              const comboTag = isAir ? ' AIR' : isCharge ? ' CHG' : isFlank ? ' FLANK' : '';
               const labelText = isKill
                 ? `KILL! -${damage}`
                 : willCounter
-                  ? `-${damage} ⚔-${counterDmg}`
-                  : `-${damage}`;
+                  ? `-${damage}${comboTag} ⚔-${counterDmg}`
+                  : `-${damage}${comboTag}`;
               const pos = this.tileToScreen(enemy.col, enemy.row);
               const pillW = Math.max(36, Math.round(this.tileSize * (isKill || willCounter ? 1.05 : 0.64)));
               const pillH = Math.max(13, Math.round(this.tileSize * 0.25));
@@ -5298,10 +5305,27 @@ export class BattleScene extends Phaser.Scene {
     return true;
   }
 
+  public getPopulationCap(): number {
+    const ownedVillages = this.capturePoints.filter((cp) => cp.owner === 'player').length;
+    const eraIdx = Math.max(0, ERA_ORDER.indexOf(this.era));
+    return Math.min(16, 6 + ownedVillages * 2 + eraIdx * 2);
+  }
+
+  public getPopulationUsed(): number {
+    const active = this.units.filter((u) => u.hp > 0 && u.faction === 'player' && u.kind !== 'skeleton').length;
+    const garrisoned = this.towers.filter((t) => t.hp > 0 && t.garrisonedUnit).length;
+    return active + garrisoned;
+  }
+
   public recruitUnit(kind: PlayerUnitKind): boolean {
     if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
     const bp = PLAYER_UNIT_BLUEPRINTS[kind];
     if (!bp.recruitable) return false;
+    if (this.getPopulationUsed() >= this.getPopulationCap()) {
+      const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
+      this.spawnFloatingText(cPos.x, cPos.y - 36, 'POP FULL! Capture Villages', '#fca5a5');
+      return false;
+    }
     const effectiveMinEra =
       this.playerFaction === 'nusantara' && kind === 'war_elephant' ? 'classical' : bp.minEra;
     const effectiveCost =
@@ -5556,7 +5580,7 @@ export class BattleScene extends Phaser.Scene {
       this.checkAncientRuinAt(destCol, destRow);
       this.redrawCommanderAura();
       this.refreshAllPlayerAuraVisuals();
-      const nextTargets = getAttackTargets(unit, this.units, this.barrels, this.weather);
+      const nextTargets = getAttackTargets(unit, this.units, this.barrels, this.weather, this.enemyFortress);
       const nextHeals = getHealTargets(unit, this.units);
       const canRepair = this.getRepairTargetForUnit(unit) !== null;
       const canTrap =
@@ -5583,7 +5607,7 @@ export class BattleScene extends Phaser.Scene {
         targets: v.container,
         x: targetPos.x,
         y: targetPos.y + hillLift,
-        duration: 190,
+        duration: this.enemySpeedMultiplier === 2 ? 100 : 190,
         ease: 'Quad.easeOut',
         onComplete: finishMove,
       });
@@ -6292,6 +6316,11 @@ export class BattleScene extends Phaser.Scene {
         this.gold += defender.goldReward;
         gameAudio.playSfx('enemy_defeated', 0.9);
         this.spawnFloatingText(pos.x, pos.y - 32, `+${defender.goldReward} Gold`, '#fde047', 110);
+        if (defender.kind === 'raider_warlord') {
+          this.gold += 30;
+          this.wood += 20;
+          this.spawnFloatingText(pos.x, pos.y - 52, 'BOSS BOUNTY +30G +20W!', '#fbbf24', 180);
+        }
 
         // Multi-Kill Streak Bonus during Player Turn!
         if (this.phase === 'player' || isFromPlayer) {
@@ -6808,7 +6837,9 @@ export class BattleScene extends Phaser.Scene {
       this.barrels,
       this.towers,
       this.barricades,
-      this.wonder
+      this.wonder,
+      this.difficulty,
+      this.capturePoints
     );
 
     if (path.length > 0) {
@@ -6977,7 +7008,7 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // Priority 3: Attack lowest-HP player unit in range
+    // Priority 3: Smart AI Target Selection (Easy: lowest HP; Normal/Hard: Focus-Fire killable & fragile backline!)
     const adjacentPlayers = this.units
       .filter(
         (u) =>
@@ -6985,7 +7016,25 @@ export class BattleScene extends Phaser.Scene {
           u.hp > 0 &&
           manhattan({ col: enemy.col, row: enemy.row }, { col: u.col, row: u.row }) <= range
       )
-      .sort((a, b) => a.hp - b.hp);
+      .sort((a, b) => {
+        if (this.difficulty === 'casual') return a.hp - b.hp;
+        const scoreTarget = (u: UnitData): number => {
+          let s = 0;
+          if (u.hp <= enemy.atk * 1.15) s += 100; // Focus-fire kill!
+          if (
+            u.kind === 'priestess' ||
+            u.kind === 'archer' ||
+            u.kind === 'sorceress' ||
+            u.kind === 'mobile_catapult'
+          ) {
+            s += this.difficulty === 'commander' ? 45 : 25;
+          }
+          if (this.difficulty === 'commander' && u.inPhalanx) s -= 22;
+          s += Math.max(0, 60 - u.hp);
+          return s;
+        };
+        return scoreTarget(b) - scoreTarget(a);
+      });
 
     if (adjacentPlayers.length > 0) {
       const target = adjacentPlayers[0];
@@ -7321,8 +7370,11 @@ export class BattleScene extends Phaser.Scene {
     }
 
     // Wave Check: ONLY spawn the next wave once ALL enemies from the previous wave are defeated!
+    // In Conquest Mode, waves keep pressing until the Enemy War Fortress is destroyed!
     const livingEnemiesNow = this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length;
-    if ((this.endlessMode || this.wave < this.targetMaxWaves) && livingEnemiesNow === 0) {
+    const conquestOngoing =
+      this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp > 0);
+    if ((this.endlessMode || conquestOngoing || this.wave < this.targetMaxWaves) && livingEnemiesNow === 0) {
       const survivedWave = this.wave;
       this.spawnNextWave(false);
       // Roguelite Bonus Cards trigger after surviving Wave 3, 6, 9 (and every 3 waves in Endless Mode)
@@ -7348,7 +7400,9 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private spawnNextWave(isInitial: boolean): void {
-    if (!this.endlessMode && this.wave >= this.targetMaxWaves) return;
+    const conquestOngoing =
+      this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp > 0);
+    if (!this.endlessMode && !conquestOngoing && this.wave >= this.targetMaxWaves) return;
     // Defenders of the Gates: +10% Gold Interest (capped at +25G) between waves
     if (!isInitial && this.wave >= 1) {
       const interest = Math.min(GOLD_INTEREST_CAP, Math.floor(this.gold * GOLD_INTEREST_RATE));
@@ -7498,7 +7552,11 @@ export class BattleScene extends Phaser.Scene {
     ) {
       this.triggerBonusCardChoiceIfEligible(this.wave);
     }
-    if (!this.endlessMode && this.wave >= this.targetMaxWaves && livingEnemies === 0) {
+    const conquestComplete =
+      this.gameMode === 'conquest'
+        ? Boolean(this.enemyFortress && this.enemyFortress.hp <= 0)
+        : !this.endlessMode && this.wave >= this.targetMaxWaves && livingEnemies === 0;
+    if (conquestComplete) {
       this.bestWave = writeBestWave(this.wave);
       this.screenState = 'victory';
       this.outcome = 'victory';
@@ -7732,8 +7790,12 @@ export class BattleScene extends Phaser.Scene {
         this.screenState === 'playing' &&
         this.phase === 'player' &&
         !this.busyAnimating &&
-        (this.endlessMode || this.wave < this.targetMaxWaves) &&
+        (this.endlessMode ||
+          (this.gameMode === 'conquest' && Boolean(this.enemyFortress && this.enemyFortress.hp > 0)) ||
+          this.wave < this.targetMaxWaves) &&
         this.units.filter((u) => u.faction === 'enemy' && u.hp > 0).length <= 2,
+      popUsed: this.getPopulationUsed(),
+      popCap: this.getPopulationCap(),
       mapId: this.mapId,
       difficulty: this.difficulty,
       nextWaveIn,

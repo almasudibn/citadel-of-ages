@@ -1541,8 +1541,8 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     moveRange: 2,
     attackRange: 3,
     armour: 0.1,
-    cost: 95,
-    minEra: 'iron',
+    cost: 90,
+    minEra: 'classical',
     recruitable: true,
     textureKey: 'mobile_catapult',
     iconPath: 'assets/sprites/mobile_catapult.png',
@@ -1720,16 +1720,20 @@ export function getWaveSpecs(waveNum: number): WaveSpawnSpec[] {
     return specs;
   }
 
-  // Standard waves (1..9) mixing in Enemy Archers (W3+), Raider Cavalry (W4+), and Enemy Shamans (W6+)
+  // Standard waves (1..9) mixing in Enemy Archers (W3+), Raider Cavalry & Sky Raiders (W4+), and Enemy Shamans (W6+)
   const ramCount = waveNum >= 9 ? 2 : waveNum >= 7 ? 1 : 0;
   const shamanCount = waveNum >= 6 ? 1 : 0;
+  const skyCount = waveNum === 4 || waveNum === 7 || waveNum === 9 ? 1 : 0;
   const cavCount = waveNum >= 8 ? 2 : waveNum >= 4 ? 1 : 0;
   const archerCount = waveNum >= 6 ? 1 : waveNum >= 3 ? 1 : 0;
   const swordsmanCount = waveNum >= 8 ? 1 : waveNum >= 4 ? 1 : 0;
   const totalCount = Math.min(2 + Math.floor((waveNum + 1) / 2), 6);
-  const used = ramCount + shamanCount + cavCount + archerCount + swordsmanCount;
+  const used = ramCount + shamanCount + skyCount + cavCount + archerCount + swordsmanCount;
   const raiderCount = Math.max(waveNum <= 2 ? totalCount : 0, totalCount - used);
 
+  for (let i = 0; i < skyCount; i++) {
+    specs.push({ kind: 'sky_raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+  }
   for (let i = 0; i < ramCount; i++) {
     specs.push({ kind: 'battering_ram', hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
