@@ -552,9 +552,13 @@ export class BattleScene extends Phaser.Scene {
     this.load.image('stone_gate', 'assets/sprites/stone_gate.png');
     this.load.image('enemy_fortress', 'assets/sprites/enemy_fortress.png');
     const facUnitKinds = ['hoplite', 'archer', 'cavalry', 'priestess', 'war_elephant', 'sky_guardian'];
+    const facAtkKinds = ['hoplite', 'archer', 'priestess'];
     for (const fid of PLAYER_FACTION_ORDER) {
       for (const uk of facUnitKinds) {
         this.load.image(`${uk}_${fid}`, `assets/sprites/${uk}_${fid}.png`);
+      }
+      for (const ak of facAtkKinds) {
+        this.load.image(`${ak}_${fid}_atk`, `assets/sprites/${ak}_${fid}_atk.png`);
       }
     }
   }
@@ -5654,11 +5658,27 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private playUnitAttackPose(unitId: string, durationMs = 260): void {
+    const v = this.unitVisuals.get(unitId);
+    if (!v || !v.sprite || !v.sprite.active) return;
+    const baseKey = v.sprite.texture.key.replace(/_atk$/, '');
+    const atkKey = `${baseKey}_atk`;
+    if (!this.textures.exists(atkKey)) return;
+    v.sprite.setTexture(atkKey);
+    this.time.delayedCall(durationMs, () => {
+      const cur = this.unitVisuals.get(unitId);
+      if (cur && cur.sprite && cur.sprite.active && this.textures.exists(baseKey)) {
+        cur.sprite.setTexture(baseKey);
+      }
+    });
+  }
+
   private performPriestessHeal(priestess: UnitData, ally: UnitData): void {
     this.busyAnimating = true;
     priestess.hasAttacked = true;
     priestess.hasMoved = true;
     this.undoHistory = [];
+    this.playUnitAttackPose(priestess.id, 300);
 
     const aPos = this.tileToScreen(ally.col, ally.row);
     const healed = Math.min(ally.maxHp - ally.hp, PRIESTESS_HEAL_AMOUNT);
@@ -6008,6 +6028,7 @@ export class BattleScene extends Phaser.Scene {
     if (atkVis && target.col !== attacker.col) {
       atkVis.sprite.setFlipX(target.col < attacker.col);
     }
+    this.playUnitAttackPose(attacker.id, 280);
 
     if (isRanged) {
       gameAudio.playSfx(
@@ -6992,6 +7013,7 @@ export class BattleScene extends Phaser.Scene {
     onImpact: () => void
   ): void {
     const isRanged = enemy.attackRange > 1;
+    this.playUnitAttackPose(enemy.id, this.enemyDur(260));
     if (isRanged) {
       const fromPos = this.tileToScreen(enemy.col, enemy.row);
       gameAudio.playSfx('arrow_shot', 0.85);
