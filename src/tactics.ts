@@ -240,6 +240,12 @@ export function computeDamage(
       extraDefMult *= 1 - PHALANX_DEF_BONUS; // +35% Defence (Shield Wall / Phalanx stance)
       reducedByPhalanx = true;
     }
+    if (playerFaction === 'nusantara') {
+      const defTerrain = getTerrainAt(defender.col, defender.row);
+      if (defTerrain === 'forest' || defTerrain === 'bridge') {
+        extraDefMult *= 0.75; // +25% Defence on Forest & Bridge (Nusantara / Majapahit passive)
+      }
+    }
     if (defender.kind === 'hoplite' && hasAdjacentAlly(defender, allUnits)) {
       if (playerFaction === 'greece') {
         extraDefMult *= 0.75; // +25% Defence (Greece passive)

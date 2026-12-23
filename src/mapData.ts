@@ -198,7 +198,31 @@ export interface PlayerFactionConfig {
   passiveShort: string;
 }
 
-export const PLAYER_FACTION_ORDER: PlayerFactionId[] = ['rome', 'greece', 'persia'];
+export const PLAYER_FACTION_ORDER: PlayerFactionId[] = [
+  'rome',
+  'greece',
+  'persia',
+  'egypt',
+  'nusantara',
+];
+
+export const WAVE_DURATION_OPTIONS: Array<{ waves: 6 | 10 | 15; label: string; desc: string }> = [
+  { waves: 6, label: '6W QUICK', desc: 'Fast 5-min battle' },
+  { waves: 10, label: '10W STD', desc: 'Classic 10-wave siege' },
+  { waves: 15, label: '15W EPIC', desc: 'Grand war (best on 20×20+)' },
+];
+
+export const IDLE_REST_HEAL = 8;
+export const MULTI_KILL_BONUS_3 = 15;
+export const MULTI_KILL_BONUS_4 = 20;
+
+export function getBiomeWeatherLabel(biome: BiomeId, weather: 'clear' | 'rain'): string {
+  if (weather === 'clear') return 'CLEAR';
+  if (biome === 'desert') return 'SANDSTORM';
+  if (biome === 'highland') return 'BLIZZARD';
+  if (biome === 'volcanic') return 'ASHFALL';
+  return 'RAIN';
+}
 
 export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
   rome: {
@@ -233,6 +257,28 @@ export const PLAYER_FACTIONS: Record<PlayerFactionId, PlayerFactionConfig> = {
     primaryColor: 0x7e22ce,
     secondaryColor: 0xfbbf24,
     passiveShort: '+25% Gold/turn • Archers & Cavalry +1 MOV',
+  },
+  egypt: {
+    id: 'egypt',
+    name: 'Egypt',
+    shortTag: 'EGYPT',
+    wonderName: 'Great Pyramid',
+    primaryHex: '#0f766e',
+    secondaryHex: '#facc15',
+    primaryColor: 0x0f766e,
+    secondaryColor: 0xfacc15,
+    passiveShort: '+35% Relic/Ruin loot • Watchtowers burn',
+  },
+  nusantara: {
+    id: 'nusantara',
+    name: 'Nusantara',
+    shortTag: 'NUSA',
+    wonderName: 'Candi Borobudur',
+    primaryHex: '#991b1b',
+    secondaryHex: '#f59e0b',
+    primaryColor: 0x991b1b,
+    secondaryColor: 0xf59e0b,
+    passiveShort: '+25% Forest/Bridge DEF • Elephant Classical (85G)',
   },
 };
 

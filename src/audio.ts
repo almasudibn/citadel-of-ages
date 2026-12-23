@@ -69,6 +69,8 @@ export class GameAudio {
   private bgmStep = 0;
   private bgmNextNoteTime = 0;
   private bgmUnlocked = false;
+  private bgmElement: HTMLAudioElement | null = null;
+  private bgmCustomFailed = false;
 
   constructor() {
     this.mgr = createAudio({
@@ -249,6 +251,25 @@ export class GameAudio {
   }
 
   private startBgmLoop(): void {
+    // Prefer custom colossal BGM track (assets/audio/bgm_tactical.mp3) when available
+    if (!this.bgmCustomFailed && typeof Audio !== 'undefined') {
+      if (!this.bgmElement) {
+        this.bgmElement = new Audio('assets/audio/bgm_tactical.mp3');
+        this.bgmElement.loop = true;
+        this.bgmElement.volume = 0.34;
+        this.bgmElement.addEventListener('error', () => {
+          this.bgmCustomFailed = true;
+          this.bgmElement = null;
+          if (this.canPlayMusic()) this.startBgmLoop();
+        });
+      }
+      if (this.bgmElement.paused) {
+        this.bgmElement.play().catch(() => {
+          // Will start on next user gesture
+        });
+      }
+      return;
+    }
     if (this.bgmTimer !== null) return;
     const ctx = this.mgr.context;
     if (!ctx || ctx.state !== 'running') return;
@@ -260,6 +281,9 @@ export class GameAudio {
   }
 
   private stopBgmLoop(): void {
+    if (this.bgmElement && !this.bgmElement.paused) {
+      this.bgmElement.pause();
+    }
     if (this.bgmTimer !== null) {
       window.clearInterval(this.bgmTimer);
       this.bgmTimer = null;

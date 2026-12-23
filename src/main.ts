@@ -7,6 +7,7 @@ import {
   DIFFICULTIES,
   DIFFICULTY_ORDER,
   DOCTRINE_CHOICES,
+  ENEMY_BASE_STATS,
   ERA_CONFIG,
   MAPS,
   MAP_ORDER,
@@ -16,6 +17,7 @@ import {
   RECRUITABLE_UNIT_ORDER,
   REPAIR_WOOD_COST,
   TOWER_BLUEPRINTS,
+  WAVE_DURATION_OPTIONS,
   WONDER_HEAL_AMOUNT,
   WONDER_MAX_HP,
   isEraAtLeast,
@@ -217,9 +219,29 @@ async function boot(): Promise<void> {
   const btnPauseMenu = $('btn-pause-menu') as HTMLButtonElement;
   const pauseOverlay = $('pause-overlay');
   const btnPauseResume = $('btn-pause-resume') as HTMLButtonElement;
+  const btnPauseCodex = $('btn-pause-codex') as HTMLButtonElement;
   const btnPauseRestart = $('btn-pause-restart') as HTMLButtonElement;
   const btnPauseMenuHome = $('btn-pause-menu-home') as HTMLButtonElement;
   const btnFogToggle = $('btn-fog-toggle') as HTMLButtonElement;
+  const btnOpenSkirmish = $('btn-open-skirmish') as HTMLButtonElement;
+  const skirmishOverlay = $('skirmish-overlay');
+  const btnSkirmishBack = $('btn-skirmish-back') as HTMLButtonElement;
+  const wavePillsEl = $('wave-pills');
+  const btnCodex = $('btn-codex') as HTMLButtonElement;
+  const codexOverlay = $('codex-overlay');
+  const btnCodexClose = $('btn-codex-close') as HTMLButtonElement;
+  const codexTabUnits = $('codex-tab-units') as HTMLButtonElement;
+  const codexTabEnemies = $('codex-tab-enemies') as HTMLButtonElement;
+  const codexTabTactics = $('codex-tab-tactics') as HTMLButtonElement;
+  const codexContent = $('codex-content');
+  const threatAlert = $('threat-alert') as HTMLButtonElement;
+  const tutorialHint = $('tutorial-hint');
+  const tutorialText = $('tutorial-text');
+  const tutorialDismiss = $('tutorial-dismiss') as HTMLButtonElement;
+  const endMvpCard = $('end-mvp-card');
+  const endMvpIcon = $('end-mvp-icon') as HTMLImageElement;
+  const endMvpName = $('end-mvp-name');
+  const endMvpSub = $('end-mvp-sub');
   const btnMinimapToggle = $('btn-minimap-toggle') as HTMLButtonElement;
   const minimapPanel = $('minimap-panel');
   const minimapCanvas = $('minimap-canvas') as HTMLCanvasElement;
@@ -340,6 +362,22 @@ async function boot(): Promise<void> {
     diffButtons.set(did, btn);
   }
 
+  const waveButtons = new Map<6 | 10 | 15, HTMLButtonElement>();
+  for (const wOpt of WAVE_DURATION_OPTIONS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'diff-pill';
+    btn.textContent = wOpt.label;
+    btn.title = wOpt.desc;
+    btn.addEventListener('click', () => {
+      gameAudio.unlockAudio();
+      gameAudio.playSfx('select', 0.8);
+      battleScene.setBattleSetup({ waveCount: wOpt.waves });
+    });
+    wavePillsEl.appendChild(btn);
+    waveButtons.set(wOpt.waves, btn);
+  }
+
   function syncSetupSelectionUI(snap: HudSnapshot): void {
     titleBestWave.textContent =
       snap.bestWave > 0 ? `BEST WAVE: ${snap.bestWave}` : 'BEST WAVE: —';
@@ -363,6 +401,9 @@ async function boot(): Promise<void> {
       btn.setAttribute('aria-checked', sel ? 'true' : 'false');
     }
     difficultyHintEl.textContent = DIFFICULTIES[snap.difficulty].shortDesc;
+    for (const [wc, btn] of waveButtons.entries()) {
+      btn.classList.toggle('selected', wc === snap.waveCount);
+    }
     btnFogToggle.textContent = snap.fogOfWar ? 'ON' : 'OFF';
     btnFogToggle.classList.toggle('active', snap.fogOfWar);
     btnFogToggle.setAttribute('aria-pressed', snap.fogOfWar ? 'true' : 'false');
@@ -946,8 +987,12 @@ async function boot(): Promise<void> {
 
       for (const kind of RECRUITABLE_UNIT_ORDER) {
         const bp = PLAYER_UNIT_BLUEPRINTS[kind];
-        const unlocked = isEraAtLeast(snap.era, bp.minEra);
-        const canAfford = snap.gold >= bp.cost;
+        const effectiveMinEra =
+          snap.playerFaction === 'nusantara' && kind === 'war_elephant' ? 'classical' : bp.minEra;
+        const effectiveCost =
+          snap.playerFaction === 'nusantara' && kind === 'war_elephant' ? 85 : bp.cost;
+        const unlocked = isEraAtLeast(snap.era, effectiveMinEra);
+        const canAfford = snap.gold >= effectiveCost;
         const persiaBoost =
           snap.playerFaction === 'persia' && (kind === 'archer' || kind === 'cavalry');
         const desc = persiaBoost
@@ -1046,17 +1091,44 @@ async function boot(): Promise<void> {
       }
     }
 
-    // Dynamic Weather Badge
-    const wSig = `${snap.weather}:${snap.nextWeatherIn}`;
+    // Dynamic Biome Weather Badge (Rain / Sandstorm / Blizzard / Ashfall)
+    const wSig = `${snap.weather}:${snap.weatherLabel}:${snap.nextWeatherIn}`;
     if (wSig !== lastWeatherSig) {
       lastWeatherSig = wSig;
-      const isRain = snap.weather === 'rain';
-      hudWeather.classList.toggle('rain', isRain);
-      hudWeatherIcon.innerHTML = isRain ? WEATHER_ICON_RAIN_SVG : WEATHER_ICON_SUN_SVG;
-      hudWeatherText.textContent = isRain ? 'RAIN' : 'CLEAR';
-      hudWeather.title = isRain
-        ? `Rain (changes in ${snap.nextWeatherIn}T): Ranged & Towers -1 Range (min 1), Melee +15% Attack`
+      const isStorm = snap.weather === 'rain';
+      hudWeather.classList.toggle('rain', isStorm);
+      hudWeatherIcon.innerHTML = isStorm ? WEATHER_ICON_RAIN_SVG : WEATHER_ICON_SUN_SVG;
+      hudWeatherText.textContent = snap.weatherLabel;
+      hudWeather.title = isStorm
+        ? `${snap.weatherLabel} (changes in ${snap.nextWeatherIn}T): Ranged & Towers -1 Range (min 1), Melee +15% Attack`
         : `Clear Skies (changes in ${snap.nextWeatherIn}T): Normal combat conditions`;
+    }
+
+    // Off-Screen Enemy Threat Alert
+    const showThreat = snap.screen === 'playing' && snap.offscreenEnemyCount > 0 && snap.offscreenEnemyDir !== null;
+    threatAlert.classList.toggle('hud-hidden', !showThreat);
+    if (showThreat) {
+      const arrow =
+        snap.offscreenEnemyDir === 'N'
+          ? '▲'
+          : snap.offscreenEnemyDir === 'S'
+            ? '▼'
+            : snap.offscreenEnemyDir === 'W'
+              ? '◀'
+              : '▶';
+      threatAlert.textContent = `⚠ ${snap.offscreenEnemyCount} ENEM${snap.offscreenEnemyCount > 1 ? 'IES' : 'Y'} ${arrow}`;
+    }
+
+    // First-Time 3-Step Tutorial Hint
+    const showTut = snap.screen === 'playing' && snap.tutorialStep > 0;
+    tutorialHint.classList.toggle('hud-hidden', !showTut);
+    if (showTut) {
+      tutorialText.textContent =
+        snap.tutorialStep === 1
+          ? '1/3: Tap Hoplite & tap a blue tile to move.'
+          : snap.tutorialStep === 2
+            ? '2/3: Tap empty grass inside your border to build a Tower.'
+            : '3/3: Tap END TURN to fire Towers & advance the battle!';
     }
 
     const isCompactHud = window.innerWidth <= 520;
@@ -1230,6 +1302,8 @@ async function boot(): Promise<void> {
       citadelHp: number;
       citadelMaxHp?: number;
       eraLabel?: string;
+      mvpUnit?: { name: string; iconPath: string; kills: number; veterancy: number } | null;
+      towersBuilt?: number;
     }) => {
       const maxW = data.maxWaves ?? 10;
       const stageNum = data.campaignStage ?? null;
@@ -1273,6 +1347,16 @@ async function boot(): Promise<void> {
       const medals = data.medalsEarned ?? 0;
       endMedals.textContent = `+${medals} MEDALS EARNED`;
 
+      if (data.mvpUnit) {
+        const stars = data.mvpUnit.veterancy === 2 ? ' ★★' : data.mvpUnit.veterancy === 1 ? ' ★' : '';
+        endMvpIcon.src = data.mvpUnit.iconPath;
+        endMvpName.textContent = `${data.mvpUnit.name}${stars}`;
+        endMvpSub.textContent = `${data.mvpUnit.kills} Kills • ${data.towersBuilt ?? 0} Towers Built`;
+        endMvpCard.classList.remove('hud-hidden');
+      } else {
+        endMvpCard.classList.add('hud-hidden');
+      }
+
       const unlockedIds = data.unlockedAchievements ?? [];
       if (unlockedIds.length > 0) {
         const names = unlockedIds.map((id) => ACHIEVEMENTS[id]?.name ?? id).join(', ');
@@ -1290,9 +1374,131 @@ async function boot(): Promise<void> {
   );
 
   // Wire up controls
+  btnOpenSkirmish.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    skirmishOverlay.classList.remove('hud-hidden');
+  });
+
+  btnSkirmishBack.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    skirmishOverlay.classList.add('hud-hidden');
+  });
+
   btnStart.addEventListener('click', () => {
     if (btnStart.disabled) return;
+    skirmishOverlay.classList.add('hud-hidden');
     battleScene.startNewGame();
+  });
+
+  // Illustrated Tactical Codex
+  let codexTab: 'units' | 'enemies' | 'tactics' = 'units';
+  const renderCodex = (): void => {
+    codexTabUnits.classList.toggle('active', codexTab === 'units');
+    codexTabEnemies.classList.toggle('active', codexTab === 'enemies');
+    codexTabTactics.classList.toggle('active', codexTab === 'tactics');
+    codexContent.innerHTML = '';
+
+    if (codexTab === 'units') {
+      const order: PlayerUnitKind[] = [
+        'commander',
+        'hoplite',
+        'archer',
+        'priestess',
+        'sapper',
+        'sorceress',
+        'skeleton',
+        'cavalry',
+        'war_elephant',
+      ];
+      for (const k of order) {
+        const bp = PLAYER_UNIT_BLUEPRINTS[k];
+        const row = document.createElement('div');
+        row.className = 'codex-item';
+        row.innerHTML = `
+          <img class="codex-icon" src="${bp.iconPath}" alt="${bp.name}">
+          <div>
+            <div class="codex-title">${bp.name} ${bp.cost > 0 ? `(${bp.cost}G)` : '(Special)'}</div>
+            <div class="codex-desc">${bp.shortDesc} • MOV ${bp.moveRange} • RNG ${bp.attackRange}</div>
+          </div>
+        `;
+        codexContent.appendChild(row);
+      }
+    } else if (codexTab === 'enemies') {
+      for (const [, e] of Object.entries(ENEMY_BASE_STATS)) {
+        const row = document.createElement('div');
+        row.className = 'codex-item';
+        row.innerHTML = `
+          <img class="codex-icon" src="assets/sprites/${e.textureKey}.png" alt="${e.name}">
+          <div>
+            <div class="codex-title">${e.name}${e.isBoss ? ' [BOSS]' : ''}${e.isFlying ? ' [FLYING]' : ''}</div>
+            <div class="codex-desc">HP ${e.maxHp} • ATK ${e.atk} • MOV ${e.moveRange} • Reward +${e.goldReward}G</div>
+          </div>
+        `;
+        codexContent.appendChild(row);
+      }
+      for (const [, t] of Object.entries(TOWER_BLUEPRINTS)) {
+        const row = document.createElement('div');
+        row.className = 'codex-item';
+        row.innerHTML = `
+          <img class="codex-icon" src="${t.iconPath}" alt="${t.name}">
+          <div>
+            <div class="codex-title">${t.name} (${t.woodCost}W ${t.goldCost}G)</div>
+            <div class="codex-desc">${t.shortDesc} • Upgradeable Lv 1→3 • Pushes Territory +2</div>
+          </div>
+        `;
+        codexContent.appendChild(row);
+      }
+    } else {
+      const tips = [
+        { icon: 'assets/sprites/hoplite.png', title: 'Flanking (+25%) & Counter-Attack (40%)', desc: 'Surround enemies with 2+ allies for +25% damage. Surviving melee enemies counter-attack melee strikes.' },
+        { icon: 'assets/sprites/cavalry.png', title: 'Cavalry Charge (+35%) & Phalanx (+35% DEF)', desc: 'Cavalry moving 2+ tiles gains +35% Charge ATK. Hoplites can toggle Shield Wall Phalanx.' },
+        { icon: 'assets/sprites/sky_raider.png', title: 'Anti-Air (+40% vs Sky Raiders)', desc: 'Flying Sky Raiders ignore rivers & barricades. Archers, Sorceress, Watchtowers & Ballistas deal +40% Anti-Air damage.' },
+        { icon: 'assets/sprites/watchtower.png', title: 'Garrisoning & Territory Push (0 A.D.)', desc: 'Garrison infantry/archers inside Towers for +30% ATK, +1 extra shot, & +10 HP/turn. Towers expand borders +2 tiles.' },
+        { icon: 'assets/sprites/sorceress.png', title: 'Tombstones & Skeletons (Ancient Empires)', desc: 'Fallen units leave Tombstones for 2 turns. Sorceress raises them into allied Skeleton warriors!' },
+        { icon: 'assets/sprites/lumber_mill.png', title: 'Lumber Mills, Gold Mines & Idle Rest', desc: 'Capture Mills (+15W/turn) & Mines (+15G/turn). Standing units heal +15 HP; resting units heal +8 HP.' },
+      ];
+      for (const tip of tips) {
+        const row = document.createElement('div');
+        row.className = 'codex-item';
+        row.innerHTML = `
+          <img class="codex-icon" src="${tip.icon}" alt="${tip.title}">
+          <div>
+            <div class="codex-title">${tip.title}</div>
+            <div class="codex-desc">${tip.desc}</div>
+          </div>
+        `;
+        codexContent.appendChild(row);
+      }
+    }
+  };
+
+  const openCodex = () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    renderCodex();
+    codexOverlay.classList.remove('hud-hidden');
+  };
+
+  btnCodex.addEventListener('click', openCodex);
+  btnPauseCodex.addEventListener('click', () => {
+    pauseOverlay.classList.add('hud-hidden');
+    openCodex();
+  });
+  btnCodexClose.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    codexOverlay.classList.add('hud-hidden');
+  });
+  codexTabUnits.addEventListener('click', () => { codexTab = 'units'; renderCodex(); });
+  codexTabEnemies.addEventListener('click', () => { codexTab = 'enemies'; renderCodex(); });
+  codexTabTactics.addEventListener('click', () => { codexTab = 'tactics'; renderCodex(); });
+
+  threatAlert.addEventListener('click', () => {
+    battleScene.jumpToOffscreenEnemy();
+  });
+
+  tutorialDismiss.addEventListener('click', () => {
+    battleScene.dismissTutorial();
   });
 
   btnContinue.addEventListener('click', () => {
@@ -1463,10 +1669,17 @@ async function boot(): Promise<void> {
   };
 
   window.setInterval(() => {
-    if (minimapVisible && battleScene.screenState === 'playing') {
-      renderMiniMap();
+    if (battleScene.screenState === 'playing') {
+      if (minimapVisible) renderMiniMap();
+      const th = battleScene.getOffscreenThreatInfo();
+      const show = th.count > 0 && th.dir !== null;
+      threatAlert.classList.toggle('hud-hidden', !show);
+      if (show) {
+        const arrow = th.dir === 'N' ? '▲' : th.dir === 'S' ? '▼' : th.dir === 'W' ? '◀' : '▶';
+        threatAlert.textContent = `⚠ ${th.count} ENEM${th.count > 1 ? 'IES' : 'Y'} ${arrow}`;
+      }
     }
-  }, 220);
+  }, 250);
 
   btnMinimapToggle.addEventListener('click', () => {
     gameAudio.unlockAudio();
@@ -1487,6 +1700,14 @@ async function boot(): Promise<void> {
 
   // Smart Android Hardware/Gesture Back Button via @capacitor/app
   void CapApp.addListener('backButton', () => {
+    if (!codexOverlay.classList.contains('hud-hidden')) {
+      codexOverlay.classList.add('hud-hidden');
+      return;
+    }
+    if (!skirmishOverlay.classList.contains('hud-hidden')) {
+      skirmishOverlay.classList.add('hud-hidden');
+      return;
+    }
     if (!pauseOverlay.classList.contains('hud-hidden')) {
       pauseOverlay.classList.add('hud-hidden');
       return;

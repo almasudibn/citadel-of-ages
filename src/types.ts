@@ -2,7 +2,7 @@ export type TerrainType = 'grass' | 'forest' | 'hills' | 'road' | 'water' | 'bri
 
 export type Faction = 'player' | 'enemy';
 
-export type PlayerFactionId = 'rome' | 'greece' | 'persia';
+export type PlayerFactionId = 'rome' | 'greece' | 'persia' | 'egypt' | 'nusantara';
 export type MapId =
   | 'river_crossing'
   | 'mountain_pass'
@@ -23,6 +23,7 @@ export interface BattleSetupConfig {
   difficulty: DifficultyId;
   campaignStage?: number | null;
   fogOfWar?: boolean;
+  waveCount?: 6 | 10 | 15;
 }
 
 export type MetaUpgradeId =
@@ -442,8 +443,14 @@ export interface HudSnapshot {
   showSabotageBtn: boolean;
   canAffordSabotage: boolean;
   fogOfWar: boolean;
+  waveCount: 6 | 10 | 15;
+  weatherLabel: string;
+  biome: BiomeId;
   barracksGoldCost: number;
   barracksWoodCost: number;
+  tutorialStep: 0 | 1 | 2 | 3;
+  offscreenEnemyCount: number;
+  offscreenEnemyDir: 'N' | 'S' | 'E' | 'W' | null;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

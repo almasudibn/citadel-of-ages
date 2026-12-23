@@ -58,7 +58,13 @@ function isValidEra(era: unknown): era is EraId {
 }
 
 function isValidPlayerFaction(faction: unknown): faction is PlayerFactionId {
-  return faction === 'rome' || faction === 'greece' || faction === 'persia';
+  return (
+    faction === 'rome' ||
+    faction === 'greece' ||
+    faction === 'persia' ||
+    faction === 'egypt' ||
+    faction === 'nusantara'
+  );
 }
 
 function isValidMapId(mapId: unknown): mapId is MapId {

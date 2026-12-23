@@ -35,8 +35,11 @@ import {
   GRID_SIZE,
   HEAVY_SPIKES_DAMAGE,
   HEAVY_SPIKES_WOOD_DISCOUNT,
+  IDLE_REST_HEAL,
   MAPS,
   MAX_WAVES,
+  MULTI_KILL_BONUS_3,
+  MULTI_KILL_BONUS_4,
   PLAYER_FACTIONS,
   PLAYER_UNIT_BLUEPRINTS,
   PRIESTESS_HEAL_AMOUNT,
@@ -84,6 +87,7 @@ import {
   getActiveResourceTiles,
   getActiveSpawnMarkerTiles,
   getActiveSpawnTiles,
+  getBiomeWeatherLabel,
   getEraAdvanceCosts,
   getResourceTileAt,
   getTerrainAt,
@@ -327,6 +331,10 @@ export class BattleScene extends Phaser.Scene {
   private brokenBridges: BrokenBridgeData[] = [];
   private barracks: BarracksData[] = [];
   private barracksVisuals = new Map<string, { container: Phaser.GameObjects.Container; sprite: Phaser.GameObjects.Image; tag: Phaser.GameObjects.Text }>();
+  private inspectedEnemyId: string | null = null;
+  private killsThisTurn = 0;
+  private towersBuiltCount = 0;
+  private tutorialStep: 0 | 1 | 2 | 3 = 0;
 
   // Game state
   public screenState: ScreenState = 'title';
@@ -343,6 +351,7 @@ export class BattleScene extends Phaser.Scene {
   public playerFaction: PlayerFactionId = 'rome';
   public mapId: MapId = 'river_crossing';
   public difficulty: DifficultyId = 'standard';
+  public waveCount: 6 | 10 | 15 = 10;
   public endlessMode = false;
   public bestWave = 0;
   public classicalDoctrine: ClassicalDoctrine | null = null;
@@ -550,6 +559,7 @@ export class BattleScene extends Phaser.Scene {
     this.nextEntityId = 1;
     this.selectedUnitId = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectedTile = null;
     this.reachableTiles = [];
     this.attackTargets = [];
@@ -927,15 +937,31 @@ export class BattleScene extends Phaser.Scene {
     const boardPx = this.tileSize * GRID_SIZE;
     this.rainGraphics.clear();
 
-    // Subtle cool atmospheric tint over the tactical board
-    this.rainGraphics.fillStyle(0x38bdf8, 0.065);
+    // Biome-specific weather atmosphere (Rain / Sandstorm / Blizzard / Ashfall)
+    const biome = getActiveMap().biome;
+    const tintColor =
+      biome === 'desert'
+        ? 0xf59e0b
+        : biome === 'highland'
+          ? 0xe2e8f0
+          : biome === 'volcanic'
+            ? 0xf97316
+            : 0x38bdf8;
+    const streakColor =
+      biome === 'desert'
+        ? 0xfde68a
+        : biome === 'highland'
+          ? 0xffffff
+          : biome === 'volcanic'
+            ? 0xfb923c
+            : 0xbae6fd;
+    this.rainGraphics.fillStyle(tintColor, biome === 'desert' ? 0.09 : 0.065);
     this.rainGraphics.fillRect(this.boardX, this.boardY, boardPx, boardPx);
 
-    // Light diagonal rain streaks constrained to the board
-    const slantRatio = 0.26;
+    const slantRatio = biome === 'desert' ? 0.65 : biome === 'highland' ? 0.14 : 0.26;
     for (let i = 0; i < this.rainDrops.length; i++) {
       const d = this.rainDrops[i];
-      d.y += d.speed * dt;
+      d.y += d.speed * (biome === 'highland' ? 0.55 : 1) * dt;
       d.x -= d.speed * slantRatio * dt;
       if (d.y > 1) {
         d.y -= 1;
@@ -950,8 +976,13 @@ export class BattleScene extends Phaser.Scene {
       const dy = d.len * boardPx;
       const x2 = Math.max(this.boardX, x1 - dx);
       const y2 = Math.min(this.boardY + boardPx, y1 + dy);
-      this.rainGraphics.lineStyle(1.25, 0xbae6fd, d.alpha);
-      this.rainGraphics.lineBetween(x1, y1, x2, y2);
+      if (biome === 'highland' || biome === 'volcanic') {
+        this.rainGraphics.fillStyle(streakColor, d.alpha);
+        this.rainGraphics.fillCircle(x1, y1, biome === 'volcanic' ? 2.2 : 1.8);
+      } else {
+        this.rainGraphics.lineStyle(1.25, streakColor, d.alpha);
+        this.rainGraphics.lineBetween(x1, y1, x2, y2);
+      }
     }
   }
 
@@ -1001,6 +1032,9 @@ export class BattleScene extends Phaser.Scene {
     if (typeof setup.fogOfWar === 'boolean') {
       this.fogOfWar = setup.fogOfWar;
     }
+    if (setup.waveCount === 6 || setup.waveCount === 10 || setup.waveCount === 15) {
+      this.waveCount = setup.waveCount;
+    }
 
     if (this.screenState === 'title') {
       if (this.mapId !== prevMap) {
@@ -1034,7 +1068,7 @@ export class BattleScene extends Phaser.Scene {
       }
     } else {
       this.campaignStage = null;
-      this.targetMaxWaves = MAX_WAVES;
+      this.targetMaxWaves = this.waveCount;
     }
     setActiveMap(this.mapId);
     this.rebuildMapVisuals();
@@ -1176,6 +1210,7 @@ export class BattleScene extends Phaser.Scene {
     this.activeMenu = null;
     this.selectedTile = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.trapPlacementMode = false;
     this.trapTargetTiles = [];
     gameAudio.playSfx('move', 0.75);
@@ -1264,6 +1299,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.activeMenu = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectedTile = null;
     this.trapPlacementMode = false;
     this.trapTargetTiles = [];
@@ -1408,6 +1444,7 @@ export class BattleScene extends Phaser.Scene {
     this.weather = save.weather ?? 'clear';
     this.selectedUnitId = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectedTile = null;
     this.reachableTiles = [];
     this.attackTargets = [];
@@ -1582,6 +1619,7 @@ export class BattleScene extends Phaser.Scene {
     this.ancientRuins = [];
     this.selectedUnitId = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectedTile = null;
     this.reachableTiles = [];
     this.attackTargets = [];
@@ -1626,6 +1664,16 @@ export class BattleScene extends Phaser.Scene {
     this.commanderDeaths = 0;
     this.commanderLastLevel = 1;
     this.commanderLastXp = 0;
+    this.killsThisTurn = 0;
+    this.towersBuiltCount = 0;
+    this.inspectedEnemyId = null;
+    let tutDone = false;
+    try {
+      tutDone = window.localStorage?.getItem('citadel_tutorial_done_v1') === '1';
+    } catch {
+      tutDone = true;
+    }
+    this.tutorialStep = tutDone ? 0 : 1;
     this.hasInitialCameraFocus = false;
     restoreActiveMapTerrain();
     for (const v of this.tombstoneVisuals.values()) v.container.destroy();
@@ -3287,6 +3335,7 @@ export class BattleScene extends Phaser.Scene {
   private redrawHighlights(): void {
     const hasAnything =
       this.inspectedTowerId !== null ||
+      this.inspectedEnemyId !== null ||
       this.reachableTiles.length > 0 ||
       this.attackTargets.length > 0 ||
       this.healTargets.length > 0 ||
@@ -3328,6 +3377,31 @@ export class BattleScene extends Phaser.Scene {
         const ty = this.boardY + tower.row * this.tileSize;
         this.highlightGraphics.lineStyle(3, 0xfacc15, 1);
         this.highlightGraphics.strokeRect(tx + 2, ty + 2, this.tileSize - 4, this.tileSize - 4);
+      }
+    }
+
+    // Enemy Intent Preview (threat zone for inspected enemy)
+    if (this.inspectedEnemyId) {
+      const enemy = this.units.find((u) => u.id === this.inspectedEnemyId && u.hp > 0);
+      if (enemy) {
+        const threatRange = enemy.moveRange + getEffectiveAttackRange(enemy, this.weather);
+        this.highlightGraphics.fillStyle(0xef4444, 0.16);
+        this.highlightGraphics.lineStyle(1, 0xf87171, 0.45);
+        for (let row = Math.max(0, enemy.row - threatRange); row <= Math.min(GRID_SIZE - 1, enemy.row + threatRange); row++) {
+          for (let col = Math.max(0, enemy.col - threatRange); col <= Math.min(GRID_SIZE - 1, enemy.col + threatRange); col++) {
+            const dist = manhattan({ col, row }, { col: enemy.col, row: enemy.row });
+            if (dist > 0 && dist <= threatRange && (enemy.isFlying || isTilePassable(col, row))) {
+              const x = this.boardX + col * this.tileSize;
+              const y = this.boardY + row * this.tileSize;
+              this.highlightGraphics.fillRect(x + 3, y + 3, this.tileSize - 6, this.tileSize - 6);
+              this.highlightGraphics.strokeRect(x + 3, y + 3, this.tileSize - 6, this.tileSize - 6);
+            }
+          }
+        }
+        const ex = this.boardX + enemy.col * this.tileSize;
+        const ey = this.boardY + enemy.row * this.tileSize;
+        this.highlightGraphics.lineStyle(3, 0xf87171, 1);
+        this.highlightGraphics.strokeRect(ex + 2, ey + 2, this.tileSize - 4, this.tileSize - 4);
       }
     }
 
@@ -3465,6 +3539,7 @@ export class BattleScene extends Phaser.Scene {
   private clearSelection(): void {
     this.selectedUnitId = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectedTile = null;
     this.reachableTiles = [];
     this.attackTargets = [];
@@ -3879,6 +3954,7 @@ export class BattleScene extends Phaser.Scene {
     // Reset transient selection before inspecting the tapped tile
     this.selectedUnitId = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectedTile = null;
     this.reachableTiles = [];
     this.attackTargets = [];
@@ -3985,9 +4061,11 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    // 5. Clicking an enemy -> inspect stats
+    // 5. Clicking an enemy -> inspect stats + show Enemy Intent Threat Zone!
     if (tappedUnit && tappedUnit.faction === 'enemy') {
       gameAudio.playSfx('select');
+      gameHaptics.light();
+      this.inspectedEnemyId = tappedUnit.id;
       const terrain = getTerrainAt(col, row);
       const armourStr = tappedUnit.armour > 0 ? ` • Armour ${Math.round(tappedUnit.armour * 100)}%` : '';
       const rngStr = tappedUnit.attackRange > 1 ? ` • RNG ${getEffectiveAttackRange(tappedUnit, this.weather)}` : '';
@@ -4337,6 +4415,10 @@ export class BattleScene extends Phaser.Scene {
     };
 
     this.towers.push(tower);
+    this.towersBuiltCount += 1;
+    if (this.tutorialStep === 2) {
+      this.tutorialStep = 3;
+    }
     this.createTowerVisual(tower);
     this.redrawTerritoryBorder();
 
@@ -4666,6 +4748,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.activeMenu = null;
     this.redrawTerritoryBorder();
     this.redrawCommanderAura();
@@ -4760,6 +4843,7 @@ export class BattleScene extends Phaser.Scene {
 
     this.activeMenu = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.selectUnit(unit);
     return true;
   }
@@ -4865,6 +4949,7 @@ export class BattleScene extends Phaser.Scene {
     this.activeMenu = null;
     this.selectedTile = null;
     this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
     this.infoTitle = `${wonderName.toUpperCase()} (GREAT WONDER) — HP ${wonder.hp}/${wonder.maxHp}`;
     this.infoSub = `Heals all allied units & the Citadel by +${WONDER_HEAL_AMOUNT} HP at the start of every Player Turn.`;
     this.saveBattleState();
@@ -4925,8 +5010,12 @@ export class BattleScene extends Phaser.Scene {
     if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
     const bp = PLAYER_UNIT_BLUEPRINTS[kind];
     if (!bp.recruitable) return false;
-    if (!isEraAtLeast(this.era, bp.minEra)) return false;
-    if (this.gold < bp.cost) return false;
+    const effectiveMinEra =
+      this.playerFaction === 'nusantara' && kind === 'war_elephant' ? 'classical' : bp.minEra;
+    const effectiveCost =
+      this.playerFaction === 'nusantara' && kind === 'war_elephant' ? 85 : bp.cost;
+    if (!isEraAtLeast(this.era, effectiveMinEra)) return false;
+    if (this.gold < effectiveCost) return false;
 
     const recruitOrigin =
       this.activeMenu?.type === 'recruit' && this.activeMenu.origin ? this.activeMenu.origin : null;
@@ -4950,7 +5039,7 @@ export class BattleScene extends Phaser.Scene {
       return false;
     }
 
-    this.gold -= bp.cost;
+    this.gold -= effectiveCost;
     this.activeMenu = null;
     this.selectedTile = null;
 
@@ -5128,6 +5217,9 @@ export class BattleScene extends Phaser.Scene {
     unit.row = destRow;
     unit.hasMoved = true;
     unit.movedTilesThisTurn = manhattan({ col: fromCol, row: fromRow }, { col: destCol, row: destRow });
+    if (this.tutorialStep === 1) {
+      this.tutorialStep = 2;
+    }
     gameHaptics.light();
 
     // Capture Enemy Forward Camp -> converts into Player Forward Barracks!
@@ -5826,6 +5918,20 @@ export class BattleScene extends Phaser.Scene {
         gameAudio.playSfx('enemy_defeated', 0.9);
         this.spawnFloatingText(pos.x, pos.y - 32, `+${defender.goldReward} Gold`, '#fde047', 110);
 
+        // Multi-Kill Streak Bonus during Player Turn!
+        if (this.phase === 'player' || isFromPlayer) {
+          this.killsThisTurn += 1;
+          if (this.killsThisTurn === 3) {
+            this.gold += MULTI_KILL_BONUS_3;
+            gameHaptics.success();
+            gameEvents.emit('banner', { text: `TRIPLE KILL! +${MULTI_KILL_BONUS_3} GOLD`, kind: 'era' });
+          } else if (this.killsThisTurn === 4) {
+            this.gold += MULTI_KILL_BONUS_4;
+            gameHaptics.success();
+            gameEvents.emit('banner', { text: `UNSTOPPABLE! +${MULTI_KILL_BONUS_4} GOLD`, kind: 'boss' });
+          }
+        }
+
         // Award Unit Veterancy & Commander XP
         if (killerUnit && killerUnit.faction === 'player' && killerUnit.hp > 0) {
           this.recordPlayerUnitKill(killerUnit);
@@ -6041,9 +6147,23 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
     gameAudio.playSfx('end_turn');
+    if (this.tutorialStep === 3) {
+      this.dismissTutorial();
+    }
     this.undoHistory = [];
     this.clearSelection();
     this.phase = 'transition';
+
+    // 0. Ancient Empires Idle Rest Regen (+8 HP for player units that rested all turn)
+    for (const u of this.units) {
+      if (u.hp > 0 && u.faction === 'player' && !u.hasMoved && !u.hasAttacked && u.hp < u.maxHp) {
+        const healed = Math.min(u.maxHp - u.hp, IDLE_REST_HEAL);
+        u.hp += healed;
+        this.refreshUnitVisual(u);
+        const uPos = this.tileToScreen(u.col, u.row);
+        this.spawnFloatingText(uPos.x, uPos.y - 20, `+${healed} REST`, '#86efac', 80);
+      }
+    }
 
     // 1. Harvest Forest/Lumber resource tiles if a player unit stands on them
     this.harvestResourceTiles();
@@ -6144,11 +6264,11 @@ export class BattleScene extends Phaser.Scene {
           );
           this.applyDamageToUnit(target, damage, true, reducedByForest, reducedByArmour, false);
 
-          // Fire Arrows passive: Watchtowers inflict Burn (8 DMG/turn for 2 turns)
+          // Fire Arrows / Egypt Sunfire passive: Watchtowers inflict Burn (8 DMG/turn for 2 turns)
           if (
             target.hp > 0 &&
             tower.kind === 'watchtower' &&
-            this.activeBonusCards.includes('fire_arrows')
+            (this.activeBonusCards.includes('fire_arrows') || this.playerFaction === 'egypt')
           ) {
             target.burnTurns = FIRE_ARROWS_BURN_TURNS;
             target.burnDmg = FIRE_ARROWS_BURN_DMG;
@@ -6533,6 +6653,7 @@ export class BattleScene extends Phaser.Scene {
           }
           if (this.inspectedTowerId === tower.id) {
             this.inspectedTowerId = null;
+    this.inspectedEnemyId = null;
           }
           // Eject any garrisoned unit safely onto this tile (taking 30% collapse damage, min 1 HP)
           if (tower.garrisonedUnit && tower.garrisonedUnit.hp > 0) {
@@ -6672,6 +6793,7 @@ export class BattleScene extends Phaser.Scene {
     }
 
     // Refresh player units
+    this.killsThisTurn = 0;
     for (const u of this.units) {
       if (u.hp <= 0) continue;
       if (u.faction === 'player') {
@@ -7010,6 +7132,8 @@ export class BattleScene extends Phaser.Scene {
         citadelHp: this.citadelHp,
         citadelMaxHp: this.citadelMaxHp,
         eraLabel: ERA_CONFIG[this.era].label,
+        mvpUnit: this.getMvpUnitInfo(),
+        towersBuilt: this.towersBuiltCount,
       });
       return true;
     }
@@ -7050,7 +7174,75 @@ export class BattleScene extends Phaser.Scene {
       citadelHp: 0,
       citadelMaxHp: this.citadelMaxHp,
       eraLabel: ERA_CONFIG[this.era].label,
+      mvpUnit: this.getMvpUnitInfo(),
+      towersBuilt: this.towersBuiltCount,
     });
+  }
+
+  private getMvpUnitInfo(): { name: string; iconPath: string; kills: number; veterancy: number } | null {
+    const candidates = this.units.filter((u) => u.faction === 'player' && u.hp > 0);
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => (b.kills ?? 0) - (a.kills ?? 0));
+    const mvp = candidates[0];
+    const bp = PLAYER_UNIT_BLUEPRINTS[mvp.kind as PlayerUnitKind];
+    return {
+      name: mvp.name,
+      iconPath: bp?.iconPath ?? 'assets/sprites/commander.png',
+      kills: mvp.kills ?? 0,
+      veterancy: mvp.veterancy ?? 0,
+    };
+  }
+
+  public dismissTutorial(): void {
+    this.tutorialStep = 0;
+    try {
+      window.localStorage?.setItem('citadel_tutorial_done_v1', '1');
+    } catch {
+      // Ignore
+    }
+    this.emitHud();
+  }
+
+  public getOffscreenThreatInfo(): { count: number; dir: 'N' | 'S' | 'E' | 'W' | null; target: TileCoord | null } {
+    const cam = this.cameras.main;
+    if (!cam || this.screenState !== 'playing') return { count: 0, dir: null, target: null };
+    const view = cam.worldView;
+    let count = 0;
+    let nearest: UnitData | null = null;
+    let bestDist = Infinity;
+    for (const u of this.units) {
+      if (u.hp <= 0 || u.faction !== 'enemy') continue;
+      if (this.fogOfWar) {
+        const uv = this.unitVisuals.get(u.id);
+        if (uv && !uv.container.visible) continue;
+      }
+      const pos = this.tileToScreen(u.col, u.row);
+      const inside =
+        pos.x >= view.left && pos.x <= view.right && pos.y >= view.top && pos.y <= view.bottom;
+      if (!inside) {
+        count += 1;
+        const d = manhattan({ col: u.col, row: u.row }, CITADEL_POS);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = u;
+        }
+      }
+    }
+    if (!nearest) return { count: 0, dir: null, target: null };
+    const nPos = this.tileToScreen(nearest.col, nearest.row);
+    const dx = nPos.x - view.centerX;
+    const dy = nPos.y - view.centerY;
+    const dir: 'N' | 'S' | 'E' | 'W' =
+      Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'N' : 'S') : dx < 0 ? 'W' : 'E';
+    return { count, dir, target: { col: nearest.col, row: nearest.row } };
+  }
+
+  public jumpToOffscreenEnemy(): void {
+    const info = this.getOffscreenThreatInfo();
+    if (info.target) {
+      this.panCameraToTile(info.target.col, info.target.row);
+      gameHaptics.light();
+    }
   }
 
   public getHudSnapshot(): HudSnapshot {
@@ -7192,8 +7384,14 @@ export class BattleScene extends Phaser.Scene {
       showSabotageBtn: this.getAdjacentBridgeForSelected() !== null,
       canAffordSabotage: this.wood >= SABOTAGE_WOOD_COST,
       fogOfWar: this.fogOfWar,
+      waveCount: this.waveCount,
+      weatherLabel: getBiomeWeatherLabel(getActiveMap().biome, this.weather),
+      biome: getActiveMap().biome,
       barracksGoldCost: BARRACKS_GOLD_COST,
       barracksWoodCost: BARRACKS_WOOD_COST,
+      tutorialStep: this.tutorialStep,
+      offscreenEnemyCount: this.getOffscreenThreatInfo().count,
+      offscreenEnemyDir: this.getOffscreenThreatInfo().dir,
       ownedCapturePoints,
       totalCapturePoints: this.capturePoints.length,
       canUndo: this.canUndoMove(),
