@@ -92,6 +92,10 @@ async function boot(): Promise<void> {
     pixelArt: true,
     antialias: false,
     roundPixels: true,
+    render: {
+      powerPreference: 'high-performance',
+      batchSize: 1024,
+    },
     scale: {
       mode: Phaser.Scale.RESIZE,
       autoCenter: Phaser.Scale.NO_CENTER,
@@ -1555,6 +1559,8 @@ async function boot(): Promise<void> {
     syncToggle('btn-pause-daynight', snap.dayNightEnabled);
     syncToggle('btn-set-battery', snap.batterySaver);
     syncToggle('btn-pause-battery', snap.batterySaver);
+    syncToggle('btn-set-anims', snap.unitAnimationsEnabled);
+    syncToggle('btn-pause-anims', snap.unitAnimationsEnabled);
     const dangerBtn = document.getElementById('btn-danger-toggle');
     if (dangerBtn) {
       dangerBtn.style.background = snap.dangerZoneEnabled ? '#7f1d1d' : '';
@@ -2286,6 +2292,9 @@ async function boot(): Promise<void> {
   const toggleBattery = () => battleScene.setBatterySaver(!battleScene.batterySaver);
   document.getElementById('btn-set-battery')?.addEventListener('click', toggleBattery);
   document.getElementById('btn-pause-battery')?.addEventListener('click', toggleBattery);
+  const toggleUnitAnims = () => battleScene.setUnitAnimationsEnabled(!battleScene.unitAnimationsEnabled);
+  document.getElementById('btn-set-anims')?.addEventListener('click', toggleUnitAnims);
+  document.getElementById('btn-pause-anims')?.addEventListener('click', toggleUnitAnims);
   document.getElementById('btn-danger-toggle')?.addEventListener('click', () => {
     gameAudio.unlockAudio();
     gameAudio.playSfx('select', 0.85);

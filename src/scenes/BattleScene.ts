@@ -363,6 +363,8 @@ export class BattleScene extends Phaser.Scene {
   public showGrid = true;
   public dangerZoneEnabled = false;
   public batterySaver = false;
+  public unitAnimationsEnabled = true;
+  private busyWatchdogSec = 0;
   private combatLog: string[] = [];
   private dayNightOverlay!: Phaser.GameObjects.Rectangle;
   private scorchedTiles: ScorchedTileData[] = [];
@@ -695,8 +697,8 @@ export class BattleScene extends Phaser.Scene {
     ];
     for (const k of this.animatedUnitKeys) {
       this.load.spritesheet(`${k}_sheet`, `assets/sprites/sheets/${k}_sheet.png`, {
-        frameWidth: 128,
-        frameHeight: 128,
+        frameWidth: 64,
+        frameHeight: 64,
       });
     }
   }
@@ -1159,18 +1161,31 @@ export class BattleScene extends Phaser.Scene {
 
   public update(_time: number, delta: number): void {
     const dt = Math.min(0.05, delta / 1000);
+    // Safety watchdog: never allow busyAnimating to permanently hang player input on mobile!
+    if (this.busyAnimating && this.phase === 'player' && this.screenState === 'playing') {
+      this.busyWatchdogSec += dt;
+      if (this.busyWatchdogSec >= 1.8) {
+        this.busyWatchdogSec = 0;
+        this.busyAnimating = false;
+        this.clearSelection();
+        this.emitHud();
+      }
+    } else {
+      this.busyWatchdogSec = 0;
+    }
+
     this.ambientTime += dt;
     this.ambientRedrawAcc += dt;
 
-    // Throttled living world animations (Battery Saver skips water ripples & halves update rate)
-    const throttle = this.batterySaver ? 0.2 : 0.082;
+    // Lightweight throttled living world animations (4.5 Hz normal; minimal in Battery Saver)
+    const throttle = this.batterySaver ? 0.5 : 0.22;
     if (this.ambientRedrawAcc >= throttle) {
       this.ambientRedrawAcc = 0;
-      this.redrawCitadelFlag(this.ambientTime);
       if (!this.batterySaver) {
+        this.redrawCitadelFlag(this.ambientTime);
         this.redrawWaterRipples();
+        this.updateWatchtowerTorches();
       }
-      this.updateWatchtowerTorches();
     }
 
     if (!this.rainGraphics) return;
@@ -1384,6 +1399,27 @@ export class BattleScene extends Phaser.Scene {
   public setBatterySaver(val: boolean): void {
     this.batterySaver = val;
     if (val && this.waterRippleGraphics) this.waterRippleGraphics.clear();
+    this.emitHud();
+  }
+
+  public setUnitAnimationsEnabled(val: boolean): void {
+    this.unitAnimationsEnabled = val;
+    for (const u of this.units) {
+      if (u.hp <= 0) continue;
+      const v = this.unitVisuals.get(u.id);
+      if (!v || !v.sprite || !v.sprite.active) continue;
+      if (val && this.anims.exists(`anim_${v.baseKey}_idle`) && !u.inPhalanx) {
+        v.sprite.play(`anim_${v.baseKey}_idle`, true);
+      } else {
+        v.sprite.stop();
+        if (u.inPhalanx && this.textures.exists(`${v.baseKey}_guard`)) {
+          v.sprite.setTexture(`${v.baseKey}_guard`);
+        } else if (this.textures.exists(v.baseKey)) {
+          v.sprite.setTexture(v.baseKey);
+        }
+      }
+      this.positionUnitVisual(u);
+    }
     this.emitHud();
   }
 
@@ -3068,7 +3104,10 @@ export class BattleScene extends Phaser.Scene {
         : getEnemyFactionTextureKey(unit.kind as EnemyUnitKind, this.enemyFaction);
 
     const sheetKey = `${texKey}_sheet`;
-    const hasAnimSheet = this.textures.exists(sheetKey) && this.anims.exists(`anim_${texKey}_idle`);
+    const hasAnimSheet =
+      this.unitAnimationsEnabled &&
+      this.textures.exists(sheetKey) &&
+      this.anims.exists(`anim_${texKey}_idle`);
     const sprite = this.add.sprite(0, 0, hasAnimSheet ? sheetKey : texKey, 0).setOrigin(0.5, 0.62);
     if (hasAnimSheet) {
       sprite.play(`anim_${texKey}_idle`);
@@ -3877,21 +3916,29 @@ export class BattleScene extends Phaser.Scene {
     v.container.setPosition(pos.x, pos.y + hillLift);
 
     const spriteScale =
-      unit.kind === 'siege_warlord'
-        ? 1.38
-        : unit.kind === 'raider_warlord'
-          ? 1.28
-          : unit.kind === 'war_elephant'
-            ? 1.26
-            : unit.kind === 'commander'
-              ? 1.18
-              : unit.kind === 'battering_ram'
-                ? 1.14
-                : unit.kind === 'cavalry' ||
-                    unit.kind === 'raider_cavalry' ||
-                    unit.kind === 'armoured_swordsman'
-                  ? 1.12
-                  : 1.04;
+      unit.kind === 'siege_warlord' || unit.kind === 'enemy_colossus'
+        ? 1.28
+        : unit.kind === 'raider_warlord' || unit.kind === 'enemy_wyvern'
+          ? 1.24
+          : unit.kind === 'war_elephant' ||
+              unit.kind === 'mobile_catapult' ||
+              unit.kind === 'battering_ram' ||
+              unit.kind === 'enemy_juggernaut' ||
+              unit.kind === 'enemy_siege_tower' ||
+              unit.kind === 'banner_bearer' ||
+              unit.kind === 'royal_bodyguard'
+            ? 1.2
+            : unit.kind === 'commander' ||
+                unit.kind === 'cavalry' ||
+                unit.kind === 'war_chariot' ||
+                unit.kind === 'camel_archer' ||
+                unit.kind === 'sky_guardian' ||
+                unit.kind === 'raider_cavalry' ||
+                unit.kind === 'enemy_scythe_chariot' ||
+                unit.kind === 'sky_raider' ||
+                unit.kind === 'armoured_swordsman'
+              ? 1.1
+              : 1.04;
     v.sprite.setDisplaySize(this.tileSize * spriteScale, this.tileSize * spriteScale);
     const ringScale =
       unit.isBoss || unit.kind === 'war_elephant' ? 0.84 : unit.isCommander ? 0.78 : 0.72;
@@ -6348,9 +6395,10 @@ export class BattleScene extends Phaser.Scene {
     if (unit?.inPhalanx && this.textures.exists(`${baseKey}_guard`)) {
       cur.sprite.stop();
       cur.sprite.setTexture(`${baseKey}_guard`);
-    } else if (this.anims.exists(`anim_${baseKey}_idle`)) {
+    } else if (this.unitAnimationsEnabled && this.anims.exists(`anim_${baseKey}_idle`)) {
       cur.sprite.play(`anim_${baseKey}_idle`, true);
     } else if (this.textures.exists(baseKey)) {
+      cur.sprite.stop();
       cur.sprite.setTexture(baseKey);
     }
   }
@@ -6358,6 +6406,7 @@ export class BattleScene extends Phaser.Scene {
   private playUnitAttackPose(unitId: string, durationMs = 260): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
+    if (!this.unitAnimationsEnabled) return;
     const baseKey = v.baseKey;
     const atkAnim = `anim_${baseKey}_atk`;
     if (this.anims.exists(atkAnim)) {
@@ -6693,69 +6742,83 @@ export class BattleScene extends Phaser.Scene {
       attacker.kind === 'mobile_catapult' ||
       attacker.kind === 'sky_guardian';
 
+    let impactDone = false;
+    let watchdogTimer: number | null = null;
     const finishImpact = () => {
-      if (target.type === 'barrel') {
-        this.resolveBarrelSmash(attacker, target.id);
-      } else if (target.type === 'fortress' && this.enemyFortress && this.enemyFortress.hp > 0) {
-        const rawDmg = getEffectiveAttackPower(attacker, this.units, this.weather);
-        const fortDmg = Math.max(1, Math.round(rawDmg * (attacker.kind === 'mobile_catapult' ? 1.5 : 1)));
-        this.enemyFortress.hp = Math.max(0, this.enemyFortress.hp - fortDmg);
-        this.refreshEnemyFortressVisual();
-        this.spawnBurst(toPos.x, toPos.y, 0xef4444, 16);
-        this.spawnFloatingText(toPos.x, toPos.y - 30, `-${fortDmg} FORTRESS!`, '#fde047');
-        if (this.enemyFortress.hp <= 0) {
-          if (this.enemyFortressVisual) {
-            this.enemyFortressVisual.container.destroy();
-            this.enemyFortressVisual = null;
-          }
-          // Conquest Victory! Clear remaining enemies and trigger win
-          for (const e of this.units) {
-            if (e.faction === 'enemy') e.hp = 0;
-          }
-          this.wave = this.targetMaxWaves;
-          gameEvents.emit('banner', { text: 'ENEMY FORTRESS DESTROYED — CONQUEST VICTORY!', kind: 'era' });
-        } else if (
-          this.enemyFortress.hp <= this.enemyFortress.maxHp * 0.5 &&
-          !this.enemyFortress.lastStandTriggered
-        ) {
-          // Conquest Last Stand: Fortress summons 2 elite guards below 50% HP!
-          this.enemyFortress.lastStandTriggered = true;
-          let spawned = 0;
-          for (let i = 0; i < 2; i++) {
-            const tile = this.findNearestOpenTile(this.enemyFortress.col, this.enemyFortress.row);
-            if (tile) {
-              this.spawnEnemyUnit('armoured_swordsman', tile.col, tile.row, this.wave * 2, 1);
-              spawned += 1;
-            }
-          }
-          if (spawned > 0) {
-            gameAudio.playSfx('boss_horn', 0.85);
-            gameEvents.emit('banner', { text: 'FORTRESS LAST STAND — ROYAL GUARDS DEPLOYED!', kind: 'boss' });
-          }
-        }
-      } else {
-        this.resolveUnitDamage(attacker, target.id);
-        // Mobile Catapult Splash AoE (50% damage to adjacent enemies)
-        if (attacker.kind === 'mobile_catapult') {
-          this.spawnSplashRing(toPos.x, toPos.y, true);
-          const splashRaw = Math.max(1, Math.round(getEffectiveAttackPower(attacker, this.units, this.weather) * 0.5));
-          for (const adj of this.units) {
-            if (
-              adj.hp > 0 &&
-              adj.faction === 'enemy' &&
-              adj.id !== target.id &&
-              manhattan({ col: adj.col, row: adj.row }, { col: target.col, row: target.row }) === 1
-            ) {
-              this.applyDamageToUnit(adj, splashRaw, true, false, false, true, attacker);
-            }
-          }
-        }
+      if (impactDone) return;
+      impactDone = true;
+      if (watchdogTimer !== null) {
+        window.clearTimeout(watchdogTimer);
+        watchdogTimer = null;
       }
-      this.refreshUnitVisual(attacker);
-      this.busyAnimating = false;
-      this.clearSelection();
-      this.checkVictoryCondition();
+      try {
+        if (target.type === 'barrel') {
+          this.resolveBarrelSmash(attacker, target.id);
+        } else if (target.type === 'fortress' && this.enemyFortress && this.enemyFortress.hp > 0) {
+          const rawDmg = getEffectiveAttackPower(attacker, this.units, this.weather);
+          const fortDmg = Math.max(1, Math.round(rawDmg * (attacker.kind === 'mobile_catapult' ? 1.5 : 1)));
+          this.enemyFortress.hp = Math.max(0, this.enemyFortress.hp - fortDmg);
+          this.refreshEnemyFortressVisual();
+          this.spawnBurst(toPos.x, toPos.y, 0xef4444, 16);
+          this.spawnFloatingText(toPos.x, toPos.y - 30, `-${fortDmg} FORTRESS!`, '#fde047');
+          if (this.enemyFortress.hp <= 0) {
+            if (this.enemyFortressVisual) {
+              this.enemyFortressVisual.container.destroy();
+              this.enemyFortressVisual = null;
+            }
+            for (const e of this.units) {
+              if (e.faction === 'enemy') e.hp = 0;
+            }
+            this.wave = this.targetMaxWaves;
+            gameEvents.emit('banner', { text: 'ENEMY FORTRESS DESTROYED — CONQUEST VICTORY!', kind: 'era' });
+          } else if (
+            this.enemyFortress.hp <= this.enemyFortress.maxHp * 0.5 &&
+            !this.enemyFortress.lastStandTriggered
+          ) {
+            this.enemyFortress.lastStandTriggered = true;
+            let spawned = 0;
+            for (let i = 0; i < 2; i++) {
+              const tile = this.findNearestOpenTile(this.enemyFortress.col, this.enemyFortress.row);
+              if (tile) {
+                this.spawnEnemyUnit('armoured_swordsman', tile.col, tile.row, this.wave * 2, 1);
+                spawned += 1;
+              }
+            }
+            if (spawned > 0) {
+              gameAudio.playSfx('boss_horn', 0.85);
+              gameEvents.emit('banner', { text: 'FORTRESS LAST STAND — ROYAL GUARDS DEPLOYED!', kind: 'boss' });
+            }
+          }
+        } else {
+          this.resolveUnitDamage(attacker, target.id);
+          if (attacker.kind === 'mobile_catapult') {
+            this.spawnSplashRing(toPos.x, toPos.y, true);
+            const splashRaw = Math.max(1, Math.round(getEffectiveAttackPower(attacker, this.units, this.weather) * 0.5));
+            for (const adj of this.units) {
+              if (
+                adj.hp > 0 &&
+                adj.faction === 'enemy' &&
+                adj.id !== target.id &&
+                manhattan({ col: adj.col, row: adj.row }, { col: target.col, row: target.row }) === 1
+              ) {
+                this.applyDamageToUnit(adj, splashRaw, true, false, false, true, attacker);
+              }
+            }
+          }
+        }
+      } catch {
+        // Never allow combat visual error to hang the turn!
+      } finally {
+        this.refreshUnitVisual(attacker);
+        this.busyAnimating = false;
+        this.busyWatchdogSec = 0;
+        this.clearSelection();
+        this.checkVictoryCondition();
+      }
     };
+    watchdogTimer = window.setTimeout(() => {
+      finishImpact();
+    }, 750);
 
     const atkVis = this.unitVisuals.get(attacker.id);
     if (atkVis && target.col !== attacker.col) {
@@ -7395,7 +7458,7 @@ export class BattleScene extends Phaser.Scene {
     const angle = Phaser.Math.Angle.Between(fromX, fromY, toX, toY);
     const fxKey = style === 'bolt' ? 'fx_javelin' : 'fx_arrow';
     let proj: Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
-    if (this.textures.exists(fxKey)) {
+    if (!this.batterySaver && this.unitAnimationsEnabled && this.textures.exists(fxKey)) {
       const sp = this.add.sprite(fromX, fromY, fxKey, 0).setDisplaySize(this.tileSize * 0.82, this.tileSize * 0.82);
       if (this.anims.exists(`anim_${fxKey}`)) {
         sp.play({ key: `anim_${fxKey}`, repeat: -1 });
@@ -7410,18 +7473,23 @@ export class BattleScene extends Phaser.Scene {
     proj.setRotation(angle);
     this.fxLayer.add(proj);
 
-    const baseDur = style === 'bolt' ? 150 : 175;
+    const baseDur = style === 'bolt' ? 140 : 165;
+    let projDone = false;
+    const finishProj = () => {
+      if (projDone) return;
+      projDone = true;
+      if (proj.active) proj.destroy();
+      onImpact();
+    };
     this.tweens.add({
       targets: proj,
       x: toX,
       y: toY,
       duration: Math.max(20, Math.round(baseDur / speedMult)),
       ease: 'Linear',
-      onComplete: () => {
-        proj.destroy();
-        onImpact();
-      },
+      onComplete: finishProj,
     });
+    window.setTimeout(finishProj, Math.max(260, Math.round((baseDur + 200) / speedMult)));
   }
 
   private spawnSplashRing(x: number, y: number, larger = false): void {
@@ -9047,6 +9115,7 @@ export class BattleScene extends Phaser.Scene {
       hapticsEnabled: gameHaptics.isEnabled(),
       dangerZoneEnabled: this.dangerZoneEnabled,
       batterySaver: this.batterySaver,
+      unitAnimationsEnabled: this.unitAnimationsEnabled,
       combatLog: [...this.combatLog],
       showOutpostBtn: Boolean(
         this.phase === 'player' &&

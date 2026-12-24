@@ -611,6 +611,7 @@ export interface HudSnapshot {
   hapticsEnabled: boolean;
   dangerZoneEnabled: boolean;
   batterySaver: boolean;
+  unitAnimationsEnabled: boolean;
   combatLog: string[];
   pendingPromotion: PendingPromotionInfo | null;
   showOutpostBtn: boolean;
