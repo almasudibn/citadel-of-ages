@@ -609,6 +609,9 @@ export interface HudSnapshot {
   dayPhase: DayPhase;
   showGrid: boolean;
   hapticsEnabled: boolean;
+  dangerZoneEnabled: boolean;
+  batterySaver: boolean;
+  combatLog: string[];
   pendingPromotion: PendingPromotionInfo | null;
   showOutpostBtn: boolean;
   canAffordOutpost: boolean;

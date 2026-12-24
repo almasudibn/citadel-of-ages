@@ -277,6 +277,13 @@ export function getEffectiveAttackPower(
   if (target && units && unit.faction === 'player' && isFlankedByPlayer(target, units)) {
     base = Math.round(base * (1 + FLANKING_ATK_BONUS));
   }
+  // Elemental Terrain Combo: Storm Mage + Rain or Target on Bridge/Water -> +25% Shock DMG!
+  if (
+    unit.kind === 'storm_mage' &&
+    (weather === 'rain' || (target && (getTerrainAt(target.col, target.row) === 'bridge' || getTerrainAt(target.col, target.row) === 'water')))
+  ) {
+    base = Math.round(base * 1.25);
+  }
   // Hard-Counter Triangle
   const hc = getHardCounterTag(unit, target);
   if (hc.mult > 1) {
@@ -993,6 +1000,21 @@ export function chooseEnemyMove(
       if (aheadOfAll) score += difficulty === 'commander' ? 3.5 : 2.8;
     }
 
+    // Anti-Tower AI: Tunnel Sapper & Siege Tower prioritize hunting nearest Player Tower!
+    if (
+      (enemy.kind === 'enemy_tunnel_sapper' || enemy.kind === 'enemy_siege_tower') &&
+      towers.some((t) => t.hp > 0)
+    ) {
+      let bestTowerDist = Infinity;
+      for (const t of towers) {
+        if (t.hp <= 0) continue;
+        const td = manhattan({ col, row }, { col: t.col, row: t.row });
+        if (td < bestTowerDist) bestTowerDist = td;
+      }
+      if (bestTowerDist <= enemy.attackRange) score -= 5.5;
+      else if (bestTowerDist < Infinity) score -= Math.max(0, 7 - bestTowerDist) * 0.75;
+    }
+
     // Conquest Defensive AI: intercept player units threatening the Enemy War Fortress!
     if (enemyFortress && enemyFortress.hp > 0) {
       const fortThreat = playerUnits.find(
@@ -1115,4 +1137,41 @@ export function chooseEnemyMove(
     cursor = parent[cursor];
   }
   return path;
+}
+
+export function getEnemyDangerTiles(units: UnitData[]): TileCoord[] {
+  const seen = new Set<string>();
+  const result: TileCoord[] = [];
+  for (const e of units) {
+    if (e.hp <= 0 || e.faction !== 'enemy') continue;
+    const roadBonus = GRID_SIZE >= 20 && e.moveRange <= 2 && getTerrainAt(e.col, e.row) === 'road' ? 1 : 0;
+    const reach = Math.max(1, e.moveRange + roadBonus - ((e.slowTurns ?? 0) > 0 ? 1 : 0)) + e.attackRange;
+    for (let r = Math.max(0, e.row - reach); r <= Math.min(GRID_SIZE - 1, e.row + reach); r++) {
+      for (let c = Math.max(0, e.col - reach); c <= Math.min(GRID_SIZE - 1, e.col + reach); c++) {
+        if (manhattan({ col: e.col, row: e.row }, { col: c, row: r }) <= reach) {
+          if (!e.isFlying && !isTilePassable(c, r)) continue;
+          const k = coordKey(c, r);
+          if (!seen.has(k)) {
+            seen.add(k);
+            result.push({ col: c, row: r });
+          }
+        }
+      }
+    }
+  }
+  return result;
+}
+
+export function getEnemyCounterHint(kind: import('./types').EnemyUnitKind): string {
+  if (kind === 'sky_raider' || kind === 'enemy_wyvern') return 'Counter: Archer, Storm Mage, Ballista';
+  if (kind === 'raider_cavalry' || kind === 'enemy_scythe_chariot') return 'Counter: Hoplite, Camel Archer, Traps';
+  if (kind === 'battering_ram' || kind === 'enemy_siege_tower' || kind === 'enemy_colossus' || kind === 'siege_warlord') {
+    return 'Counter: Berserker, Sky Guardian, Crossbow';
+  }
+  if (kind === 'armoured_swordsman' || kind === 'enemy_juggernaut') return 'Counter: Crossbowman, Catapult, Elephant';
+  if (kind === 'enemy_shaman' || kind === 'enemy_necromancer' || kind === 'enemy_drummer' || kind === 'enemy_frost_witch' || kind === 'enemy_pyromancer') {
+    return 'Counter: Assassin, Cavalry, War Chariot';
+  }
+  if (kind === 'enemy_demolitionist' || kind === 'enemy_tunnel_sapper') return 'Counter: Ranged (kill before melee!)';
+  return 'Counter: Flanking & Hoplite Phalanx';
 }

@@ -919,6 +919,23 @@ async function boot(): Promise<void> {
     ruinDesc.textContent = d.description;
   }
 
+  let recruitCategoryFilter: 'all' | 'melee' | 'ranged' | 'cav' | 'support' = 'all';
+  const getUnitCategory = (k: PlayerUnitKind): 'melee' | 'ranged' | 'cav' | 'support' => {
+    if (k === 'hoplite' || k === 'assassin' || k === 'berserker' || k === 'royal_bodyguard' || k === 'beastmaster') return 'melee';
+    if (k === 'archer' || k === 'crossbowman' || k === 'alchemist' || k === 'storm_mage' || k === 'camel_archer') return 'ranged';
+    if (k === 'cavalry' || k === 'war_elephant' || k === 'war_chariot' || k === 'sky_guardian') return 'cav';
+    return 'support';
+  };
+  document.querySelectorAll('#ctx-filter-tabs .ctx-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      recruitCategoryFilter = ((btn as HTMLElement).dataset.cat as typeof recruitCategoryFilter) ?? 'all';
+      document.querySelectorAll('#ctx-filter-tabs .ctx-filter-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      lastContextMenuSig = '';
+      battleScene.refreshHud();
+    });
+  });
+
   function renderContextMenu(snap: HudSnapshot): void {
     if (!snap.activeMenu || snap.phase !== 'player' || snap.screen !== 'playing') {
       if (lastContextMenuSig !== 'hidden') {
@@ -938,7 +955,7 @@ async function boot(): Promise<void> {
             ? `barricade_up:${snap.activeMenu.barricadeId}:${snap.activeMenu.level}:${snap.gold}:${snap.wood}`
             : snap.activeMenu.type === 'tower'
             ? `tower:${snap.activeMenu.towerId}:${snap.activeMenu.level}:${snap.activeMenu.hp}:${snap.gold}:${snap.wood}:${snap.activeMenu.garrisonedUnitName ?? 'none'}:${snap.activeMenu.canUngarrison}:${snap.activeMenu.targetPriority}`
-            : `recruit:${snap.era}:${snap.gold}:${snap.wood}:${snap.citadelHp}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}:${snap.popUsed}/${snap.popCap}`;
+            : `recruit:${snap.era}:${snap.gold}:${snap.wood}:${snap.citadelHp}:${snap.hasRecruitSpace}:${snap.playerFaction}:${snap.commanderDead}:${snap.reviveCommanderCost}:${snap.activeMenu.sourceName ?? 'citadel'}:${snap.popUsed}/${snap.popCap}:${recruitCategoryFilter}`;
 
     if (menuSig === lastContextMenuSig) {
       return;
@@ -947,6 +964,7 @@ async function boot(): Promise<void> {
     lastContextMenuSig = menuSig;
 
     contextMenu.classList.remove('hud-hidden');
+    document.getElementById('ctx-filter-tabs')?.classList.toggle('hud-hidden', snap.activeMenu.type !== 'recruit');
     ctxOptions.innerHTML = '';
     ctxOptions.classList.remove('four-cols');
     if (wasHidden) {
@@ -1226,6 +1244,7 @@ async function boot(): Promise<void> {
       }
 
       for (const kind of RECRUITABLE_UNIT_ORDER) {
+        if (recruitCategoryFilter !== 'all' && getUnitCategory(kind) !== recruitCategoryFilter) continue;
         const bp = PLAYER_UNIT_BLUEPRINTS[kind];
         const effectiveMinEra =
           snap.playerFaction === 'nusantara' && kind === 'war_elephant' ? 'classical' : bp.minEra;
@@ -1539,6 +1558,20 @@ async function boot(): Promise<void> {
     syncToggle('btn-pause-haptics', snap.hapticsEnabled);
     syncToggle('btn-pause-grid', snap.showGrid);
     syncToggle('btn-pause-daynight', snap.dayNightEnabled);
+    syncToggle('btn-set-battery', snap.batterySaver);
+    syncToggle('btn-pause-battery', snap.batterySaver);
+    const dangerBtn = document.getElementById('btn-danger-toggle');
+    if (dangerBtn) {
+      dangerBtn.style.background = snap.dangerZoneEnabled ? '#7f1d1d' : '';
+      dangerBtn.style.boxShadow = snap.dangerZoneEnabled ? '0 0 8px rgba(248, 113, 113, 0.7)' : '';
+    }
+    const logBox = document.getElementById('pause-combat-log');
+    if (logBox) {
+      logBox.innerHTML =
+        snap.combatLog.length > 0
+          ? snap.combatLog.map((l) => `<div>• ${l}</div>`).join('')
+          : 'No battle events yet.';
+    }
 
     // Branching Unit Promotion Modal
     const promoOverlay = document.getElementById('promotion-overlay');
@@ -2226,6 +2259,14 @@ async function boot(): Promise<void> {
   document.getElementById('btn-pause-grid')?.addEventListener('click', toggleGrid);
   document.getElementById('btn-set-haptics')?.addEventListener('click', toggleHaptics);
   document.getElementById('btn-pause-haptics')?.addEventListener('click', toggleHaptics);
+  const toggleBattery = () => battleScene.setBatterySaver(!battleScene.batterySaver);
+  document.getElementById('btn-set-battery')?.addEventListener('click', toggleBattery);
+  document.getElementById('btn-pause-battery')?.addEventListener('click', toggleBattery);
+  document.getElementById('btn-danger-toggle')?.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    battleScene.toggleDangerZone();
+  });
 
   // 6-Player Local Hotseat Lobby
   const hotseatOverlay = document.getElementById('hotseat-overlay');

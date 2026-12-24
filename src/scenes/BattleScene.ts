@@ -177,6 +177,8 @@ import {
   getAttackTargets,
   getEffectiveAttackPower,
   getEffectiveAttackRange,
+  getEnemyCounterHint,
+  getEnemyDangerTiles,
   getHardCounterTag,
   getHealTargets,
   getReachableRelicSpawnTiles,
@@ -359,6 +361,9 @@ export class BattleScene extends Phaser.Scene {
   public dayNightEnabled = true;
   public dayPhase: DayPhase = 'day';
   public showGrid = true;
+  public dangerZoneEnabled = false;
+  public batterySaver = false;
+  private combatLog: string[] = [];
   private dayNightOverlay!: Phaser.GameObjects.Rectangle;
   private scorchedTiles: ScorchedTileData[] = [];
   private scorchedVisuals = new Map<string, Phaser.GameObjects.Rectangle>();
@@ -595,19 +600,15 @@ export class BattleScene extends Phaser.Scene {
     for (const fid of PLAYER_FACTION_ORDER) {
       for (const uk of facUnitKinds) {
         this.load.image(`${uk}_${fid}`, `assets/sprites/${uk}_${fid}.png`);
-        this.load.image(`${uk}_${fid}_atk`, `assets/sprites/${uk}_${fid}_atk.png`);
       }
       this.load.image(`hoplite_${fid}_guard`, `assets/sprites/hoplite_${fid}_guard.png`);
       this.load.image(`hoplite_${fid}_hurt`, `assets/sprites/hoplite_${fid}_hurt.png`);
       this.load.image(`wonder_${fid}`, `assets/sprites/wonder_${fid}.png`);
       this.load.image(`citadel_${fid}`, `assets/sprites/citadel_${fid}.png`);
-      this.load.image(`cmd_${fid}_atk`, `assets/sprites/cmd_${fid}_atk.png`);
     }
     this.load.image('watchtower_lv3', 'assets/sprites/watchtower_lv3.png');
     this.load.image('ballista_lv3', 'assets/sprites/ballista_lv3.png');
     this.load.image('catapult_lv3', 'assets/sprites/catapult_lv3.png');
-    this.load.image('sapper_atk', 'assets/sprites/sapper_atk.png');
-    this.load.image('sorceress_atk', 'assets/sprites/sorceress_atk.png');
     const specialistUnits = [
       'assassin',
       'crossbowman',
@@ -623,7 +624,6 @@ export class BattleScene extends Phaser.Scene {
     ];
     for (const su of specialistUnits) {
       this.load.image(su, `assets/sprites/${su}.png`);
-      this.load.image(`${su}_atk`, `assets/sprites/${su}_atk.png`);
     }
     const newEnemyUnits = [
       'enemy_necromancer',
@@ -643,7 +643,6 @@ export class BattleScene extends Phaser.Scene {
     ];
     for (const ne of newEnemyUnits) {
       this.load.image(ne, `assets/sprites/${ne}.png`);
-      this.load.image(`${ne}_atk`, `assets/sprites/${ne}_atk.png`);
     }
     const classicEnemyAtk = [
       'raider',
@@ -656,9 +655,6 @@ export class BattleScene extends Phaser.Scene {
       'raider_warlord',
       'siege_warlord',
     ];
-    for (const ek of classicEnemyAtk) {
-      this.load.image(`${ek}_atk`, `assets/sprites/${ek}_atk.png`);
-    }
     const vfxSheets = [
       'fx_arrow',
       'fx_javelin',
@@ -1159,16 +1155,19 @@ export class BattleScene extends Phaser.Scene {
     this.ambientTime += dt;
     this.ambientRedrawAcc += dt;
 
-    // Throttled (~12 Hz) living world animations: waving Citadel flag, water ripples, Watchtower torchlight
-    if (this.ambientRedrawAcc >= 0.082) {
+    // Throttled living world animations (Battery Saver skips water ripples & halves update rate)
+    const throttle = this.batterySaver ? 0.2 : 0.082;
+    if (this.ambientRedrawAcc >= throttle) {
       this.ambientRedrawAcc = 0;
       this.redrawCitadelFlag(this.ambientTime);
-      this.redrawWaterRipples();
+      if (!this.batterySaver) {
+        this.redrawWaterRipples();
+      }
       this.updateWatchtowerTorches();
     }
 
     if (!this.rainGraphics) return;
-    const showRain = this.weather === 'rain' && this.screenState === 'playing';
+    const showRain = this.weather === 'rain' && this.screenState === 'playing' && !this.batterySaver;
     if (!showRain) {
       if (!this.rainCleared) {
         this.rainGraphics.clear();
@@ -1375,7 +1374,39 @@ export class BattleScene extends Phaser.Scene {
     this.emitHud();
   }
 
+  public setBatterySaver(val: boolean): void {
+    this.batterySaver = val;
+    if (val && this.waterRippleGraphics) this.waterRippleGraphics.clear();
+    this.emitHud();
+  }
+
+  public toggleDangerZone(): void {
+    this.dangerZoneEnabled = !this.dangerZoneEnabled;
+    this.redrawHighlights();
+    this.emitHud();
+  }
+
+  private pushCombatLog(msg: string): void {
+    this.combatLog.unshift(`T${this.turn}: ${msg}`);
+    if (this.combatLog.length > 14) this.combatLog.length = 14;
+  }
+
+  private syncDynamicAmbience(): void {
+    if (this.screenState !== 'playing') {
+      gameAudio.setAmbience('none');
+      return;
+    }
+    if (this.weather === 'rain') {
+      gameAudio.setAmbience('rain');
+    } else if (this.dayNightEnabled && this.dayPhase === 'night') {
+      gameAudio.setAmbience('night');
+    } else {
+      gameAudio.setAmbience('none');
+    }
+  }
+
   private updateDayNightVisual(): void {
+    this.syncDynamicAmbience();
     if (!this.dayNightOverlay) return;
     if (!this.dayNightEnabled || this.screenState !== 'playing') {
       this.dayNightOverlay.setAlpha(0);
@@ -1545,7 +1576,10 @@ export class BattleScene extends Phaser.Scene {
         this.refreshUnitVisual(rival);
       }
     }
-    this.updateDayNightVisual();
+      if (this.enemyFortressVisual && this.textures.exists(`citadel_${this.enemyFaction}`)) {
+        this.enemyFortressVisual.sprite.setTexture(`citadel_${this.enemyFaction}`);
+      }
+      this.updateDayNightVisual();
     const s0 = this.hotseatSeats[0];
     gameEvents.emit('banner', {
       text: `HOTSEAT (${this.hotseatSeats.length}P) — P1 ${PLAYER_FACTIONS[s0.faction].name.toUpperCase()} (TEAM ${s0.team}) TURN!`,
@@ -1729,6 +1763,8 @@ export class BattleScene extends Phaser.Scene {
     };
 
     if (v) {
+      if (rec.fromCol < rec.toCol) v.sprite.setFlipX(true);
+      else if (rec.fromCol > rec.toCol) v.sprite.setFlipX(false);
       this.tweens.add({
         targets: v.container,
         x: targetPos.x,
@@ -2163,6 +2199,8 @@ export class BattleScene extends Phaser.Scene {
     this.clearScorchedAndOutposts();
     this.dayPhase = 'day';
     this.pendingPromotion = null;
+    this.combatLog = [];
+    this.dangerZoneEnabled = false;
     if (!beginPlaying) {
       this.hotseatMode = false;
       this.customRules = null;
@@ -3917,6 +3955,10 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const isBurning = (unit.burnTurns ?? 0) > 0;
+    const isPoisoned = (unit.poisonTurns ?? 0) > 0;
+    const isSlowed = (unit.slowTurns ?? 0) > 0;
+    const isBroken = (unit.armourBreakTurns ?? 0) > 0;
+    const statusIcons = `${isBurning ? '🔥' : ''}${isPoisoned ? '☠' : ''}${isSlowed ? '❄' : ''}${isBroken ? '💔' : ''}`;
     // Apply authentic Shield-Guard stance texture for Hoplites in Phalanx mode!
     if (unit.kind === 'hoplite' && unit.faction === 'player') {
       const baseKey = v.baseKey;
@@ -3938,18 +3980,22 @@ export class BattleScene extends Phaser.Scene {
     if (exhausted) {
       v.sprite.setTint(0x7c7c7c);
       v.container.setAlpha(0.76);
-      v.badge.setText(isBurning ? '🔥' : '✓');
-      v.badge.setColor(isBurning ? '#fb923c' : '#cbd5e1');
+      v.badge.setText(statusIcons || '✓');
+      v.badge.setColor(statusIcons ? '#fb923c' : '#cbd5e1');
     } else {
       if (isBurning) {
         v.sprite.setTint(0xffb480);
+      } else if (isPoisoned) {
+        v.sprite.setTint(0x86efac);
+      } else if (isSlowed) {
+        v.sprite.setTint(0x93c5fd);
       } else {
         v.sprite.clearTint();
       }
       v.container.setAlpha(1);
-      if (isBurning) {
-        v.badge.setText('🔥');
-        v.badge.setColor('#fb923c');
+      if (statusIcons) {
+        v.badge.setText(statusIcons);
+        v.badge.setColor(isBurning ? '#fb923c' : isPoisoned ? '#4ade80' : '#7dd3fc');
       } else if ((unit.rallyBuffTurns ?? 0) > 0) {
         v.badge.setText('▲');
         v.badge.setColor('#fde047');
@@ -4078,6 +4124,7 @@ export class BattleScene extends Phaser.Scene {
 
   private redrawHighlights(): void {
     const hasAnything =
+      this.dangerZoneEnabled ||
       this.inspectedTowerId !== null ||
       this.inspectedEnemyId !== null ||
       this.reachableTiles.length > 0 ||
@@ -4097,6 +4144,19 @@ export class BattleScene extends Phaser.Scene {
     this.hasDrawnHighlights = hasAnything;
     if (!hasAnything) {
       return;
+    }
+
+    // Enemy Danger Zone Overlay (all tiles reachable + attackable by living enemies next turn!)
+    if (this.dangerZoneEnabled && this.screenState === 'playing') {
+      const dangerTiles = getEnemyDangerTiles(this.units);
+      this.highlightGraphics.fillStyle(0xdc2626, 0.22);
+      this.highlightGraphics.lineStyle(1, 0xf87171, 0.45);
+      for (const dt of dangerTiles) {
+        const dx = this.boardX + dt.col * this.tileSize;
+        const dy = this.boardY + dt.row * this.tileSize;
+        this.highlightGraphics.fillRect(dx + 2, dy + 2, this.tileSize - 4, this.tileSize - 4);
+        this.highlightGraphics.strokeRect(dx + 2, dy + 2, this.tileSize - 4, this.tileSize - 4);
+      }
     }
 
     // Inspected tower range preview
@@ -4907,10 +4967,14 @@ export class BattleScene extends Phaser.Scene {
           : tappedUnit.kind === 'raider_cavalry'
             ? ' • Fast Flanker'
             : '';
-      const burnStr = (tappedUnit.burnTurns ?? 0) > 0 ? ` • 🔥 Burn (${tappedUnit.burnTurns}T)` : '';
+      const burnStr = (tappedUnit.burnTurns ?? 0) > 0 ? ` • 🔥${tappedUnit.burnTurns}T` : '';
+      const poisStr = (tappedUnit.poisonTurns ?? 0) > 0 ? ` • ☠${tappedUnit.poisonTurns}T` : '';
+      const slowStr = (tappedUnit.slowTurns ?? 0) > 0 ? ` • ❄${tappedUnit.slowTurns}T` : '';
+      const brkStr = (tappedUnit.armourBreakTurns ?? 0) > 0 ? ` • 💔${tappedUnit.armourBreakTurns}T` : '';
+      const ctrHint = getEnemyCounterHint(tappedUnit.kind as EnemyUnitKind);
       const bossTag = tappedUnit.isBoss ? ' [BOSS]' : '';
       this.infoTitle = `${tappedUnit.name.toUpperCase()}${bossTag} — HP ${tappedUnit.hp}/${tappedUnit.maxHp}`;
-      this.infoSub = `ATK ${tappedUnit.atk} • MOV ${tappedUnit.moveRange}${rngStr}${armourStr}${siegeStr}${specialStr}${burnStr} • ${TERRAIN_INFO[terrain].label}`;
+      this.infoSub = `ATK ${tappedUnit.atk} • MOV ${tappedUnit.moveRange}${rngStr}${armourStr}${siegeStr}${burnStr}${poisStr}${slowStr}${brkStr} • ${ctrHint}`;
       this.redrawHighlights();
       this.emitHud();
       return;
@@ -5119,6 +5183,9 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const bonuses: string[] = [];
+    if (unit.heroicTitle) {
+      bonuses.unshift(`★★ "${unit.heroicTitle}"`);
+    }
     if (unit.isCommander) {
       bonuses.push('Aura +20% ATK/DEF');
     } else if (isAdjacentToCommander(unit, this.units)) {
@@ -6135,6 +6202,13 @@ export class BattleScene extends Phaser.Scene {
       v.sprite.setFlipX(destCol < fromCol);
     }
     if (v) {
+      // Auto-flip sprite facing based on horizontal movement + subtle footstep dust!
+      if (destCol < fromCol) v.sprite.setFlipX(true);
+      else if (destCol > fromCol) v.sprite.setFlipX(false);
+      if (!unit.isFlying) {
+        const fromPos = this.tileToScreen(fromCol, fromRow);
+        this.spawnBurst(fromPos.x, fromPos.y + 8, 0xd6c3a5, 5);
+      }
       this.tweens.add({
         targets: v.sprite,
         y: -11,
@@ -6217,6 +6291,13 @@ export class BattleScene extends Phaser.Scene {
     };
 
     if (v) {
+      // Auto-flip sprite facing based on horizontal movement + subtle footstep dust!
+      if (destCol < fromCol) v.sprite.setFlipX(true);
+      else if (destCol > fromCol) v.sprite.setFlipX(false);
+      if (!unit.isFlying) {
+        const fromPos = this.tileToScreen(fromCol, fromRow);
+        this.spawnBurst(fromPos.x, fromPos.y + 8, 0xd6c3a5, 5);
+      }
       this.tweens.add({
         targets: v.container,
         x: targetPos.x,
@@ -7007,10 +7088,12 @@ export class BattleScene extends Phaser.Scene {
     // New Specialist & Enemy Class VFX + Status Effects + Interactive Scorched Terrain!
     const dPosFx = this.tileToScreen(defender.col, defender.row);
     if (attacker.kind === 'alchemist' || attacker.kind === 'enemy_pyromancer') {
-      defender.burnTurns = 2;
+      // Elemental Terrain Combo: Forest extends burn duration to 3 turns!
+      const inForest = getTerrainAt(defender.col, defender.row) === 'forest';
+      defender.burnTurns = inForest ? 3 : 2;
       defender.burnDmg = 6;
-      this.addScorchedTile(defender.col, defender.row, 2);
-      this.spawnFloatingText(dPosFx.x, dPosFx.y - 34, '🔥 SCORCHED!', '#fb923c', 90);
+      this.addScorchedTile(defender.col, defender.row, inForest ? 3 : 2);
+      this.spawnFloatingText(dPosFx.x, dPosFx.y - 34, inForest ? '🔥 WILDFIRE (3T)!' : '🔥 SCORCHED!', '#fb923c', 90);
     } else if (attacker.kind === 'storm_mage') {
       gameAudio.playSfx('lightning', 0.95);
       this.playVfxAnim('fx_lightning', dPosFx.x, dPosFx.y - 10, 1.35);
@@ -7136,6 +7219,7 @@ export class BattleScene extends Phaser.Scene {
       if (defender.faction === 'enemy') {
         this.kills += 1;
         this.gold += defender.goldReward;
+        this.pushCombatLog(`${killerUnit ? killerUnit.name : 'Defence'} slew ${defender.name}`);
         gameAudio.playSfx('enemy_defeated', 0.9);
         this.spawnFloatingText(pos.x, pos.y - 32, `+${defender.goldReward} Gold`, '#fde047', 110);
         if (defender.kind === 'battering_ram' || defender.kind === 'enemy_siege_tower') {
@@ -7429,13 +7513,23 @@ export class BattleScene extends Phaser.Scene {
     this.clearSelection();
     this.phase = 'transition';
 
-    // 0. Ancient Empires Idle Rest Regen (+8 HP for player units that rested all turn)
+    // 0. Ancient Empires Idle Rest Regen (+8 HP) — requires Supply Line on Big Maps (>=20x20)!
     for (const u of this.units) {
       if (u.hp > 0 && u.faction === 'player' && !u.hasMoved && !u.hasAttacked && u.hp < u.maxHp) {
+        const inSupply =
+          GRID_SIZE < 20 ||
+          manhattan({ col: u.col, row: u.row }, CITADEL_POS) <= 6 ||
+          this.barracks.some((b) => b.hp > 0 && b.owner === 'player' && manhattan({ col: u.col, row: u.row }, { col: b.col, row: b.row }) <= 6) ||
+          this.capturePoints.some((cp) => cp.owner === 'player' && manhattan({ col: u.col, row: u.row }, { col: cp.col, row: cp.row }) <= 6) ||
+          this.fieldOutposts.some((op) => op.hp > 0 && manhattan({ col: u.col, row: u.row }, { col: op.col, row: op.row }) <= 6);
+        const uPos = this.tileToScreen(u.col, u.row);
+        if (!inSupply) {
+          this.spawnFloatingText(uPos.x, uPos.y - 20, 'NO SUPPLY', '#94a3b8', 80);
+          continue;
+        }
         const healed = Math.min(u.maxHp - u.hp, IDLE_REST_HEAL);
         u.hp += healed;
         this.refreshUnitVisual(u);
-        const uPos = this.tileToScreen(u.col, u.row);
         this.spawnFloatingText(uPos.x, uPos.y - 20, `+${healed} REST`, '#86efac', 80);
       }
     }
@@ -8044,12 +8138,19 @@ export class BattleScene extends Phaser.Scene {
     if (adjacentTowers.length > 0) {
       const tower = adjacentTowers[0];
       const tPos = this.tileToScreen(tower.col, tower.row);
+      if (GRID_SIZE >= 14) this.panCameraToTile(tower.col, tower.row);
       this.performEnemyAttackAnimation(enemy, tPos.x, tPos.y, isSiegeHeavy, () => {
-        const dmg = Math.round(enemy.atk * enemy.citadelDamageMult);
+        // Anti-Tower Bonus: Tunnel Sapper & Siege Tower deal +50% DMG to Towers!
+        const antiTowerMult =
+          enemy.kind === 'enemy_tunnel_sapper' || enemy.kind === 'enemy_siege_tower' ? 1.5 : 1;
+        const dmg = Math.round(enemy.atk * enemy.citadelDamageMult * antiTowerMult);
         tower.hp = Math.max(0, tower.hp - dmg);
         this.spawnBurst(tPos.x, tPos.y, 0xef4444, 10);
-        const tag = isSiegeHeavy ? `-${dmg} SIEGE!` : `-${dmg}`;
+        const tag = antiTowerMult > 1 ? `-${dmg} ANTI-TOWER!` : isSiegeHeavy ? `-${dmg} SIEGE!` : `-${dmg}`;
         this.spawnFloatingText(tPos.x, tPos.y - 16, tag, '#fca5a5');
+        if (tower.hp <= 0) {
+          this.pushCombatLog(`${enemy.name} destroyed ${tower.name}!`);
+        }
         if (isBoss) {
           this.triggerDamageFlash(0.24, 240, 170, 0.006);
         }
@@ -8249,7 +8350,8 @@ export class BattleScene extends Phaser.Scene {
           this.applyDamageToUnit(u, 5, u.faction === 'enemy', false, false, false);
         }
       }
-      st.turnsLeft -= 1;
+      // Elemental Terrain Combo: Rain extinguishes Scorched Fire 1 turn faster!
+      st.turnsLeft -= this.weather === 'rain' ? 2 : 1;
       if (st.turnsLeft <= 0) {
         const key = coordKey(st.col, st.row);
         this.scorchedVisuals.get(key)?.destroy();
@@ -8377,6 +8479,8 @@ export class BattleScene extends Phaser.Scene {
       Math.floor((this.turn - 1) / WEATHER_CYCLE_TURNS) % 2 === 1 ? 'rain' : 'clear';
     if (expectedWeather !== this.weather) {
       this.weather = expectedWeather;
+      this.syncDynamicAmbience();
+      this.pushCombatLog(this.weather === 'rain' ? 'Rainstorm began' : 'Skies cleared');
       if (this.weather === 'rain') {
         notes.push('Rain begins (-1 Ranged RNG, +15% Melee ATK)');
         this.spawnFloatingText(
@@ -8932,6 +9036,9 @@ export class BattleScene extends Phaser.Scene {
       dayPhase: this.dayPhase,
       showGrid: this.showGrid,
       hapticsEnabled: gameHaptics.isEnabled(),
+      dangerZoneEnabled: this.dangerZoneEnabled,
+      batterySaver: this.batterySaver,
+      combatLog: [...this.combatLog],
       showOutpostBtn: Boolean(
         this.phase === 'player' &&
           !this.busyAnimating &&

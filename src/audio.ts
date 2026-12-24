@@ -78,6 +78,8 @@ export class GameAudio {
   private bgmUnlocked = false;
   private bgmElement: HTMLAudioElement | null = null;
   private bgmCustomFailed = false;
+  private ambienceMode: 'none' | 'rain' | 'night' = 'none';
+  private ambienceTimer: number | null = null;
 
   constructor() {
     this.mgr = createAudio({
@@ -239,6 +241,48 @@ export class GameAudio {
       // Roman Cornu brass fanfare
       this.synthRallyCry(ctx, out, t, 1.0);
     }
+  }
+
+  public setAmbience(mode: 'none' | 'rain' | 'night'): void {
+    if (this.ambienceMode === mode) return;
+    this.ambienceMode = mode;
+    if (this.ambienceTimer !== null) {
+      window.clearInterval(this.ambienceTimer);
+      this.ambienceTimer = null;
+    }
+    if (mode === 'none') return;
+    this.ambienceTimer = window.setInterval(() => {
+      if (!this.sfxEnabled || this.isHostMuted() || (typeof document !== 'undefined' && document.hidden)) return;
+      const ctx = this.mgr.context;
+      const out = this.mgr.sfxGain;
+      if (!ctx || !out || ctx.state !== 'running') return;
+      const t = ctx.currentTime;
+      if (this.ambienceMode === 'rain') {
+        // Soft filtered rain patter burst
+        const buf = this.getNoiseBuffer(ctx);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1600 + Math.random() * 600, t);
+        filter.Q.setValueAtTime(1.2, t);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.032, t + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
+        src.connect(filter);
+        filter.connect(g);
+        g.connect(out);
+        src.start(t);
+        src.stop(t + 0.9);
+      } else if (this.ambienceMode === 'night') {
+        // Gentle night cricket chirp + breeze
+        const baseF = 3800 + Math.random() * 400;
+        for (let i = 0; i < 3; i++) {
+          this.playTone(ctx, out, 'sine', baseF, baseF + 120, t + i * 0.065, 0.04, 0.018, 0.004);
+        }
+      }
+    }, mode === 'rain' ? 750 : 2800);
   }
 
   public toggleMusic(): boolean {
