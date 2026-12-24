@@ -674,6 +674,9 @@ export class BattleScene extends Phaser.Scene {
       'fx_necro_raise',
       'fx_war_aura',
       'fx_earthquake',
+      'fx_level_up',
+      'fx_spike_snap',
+      'fx_dust_step',
     ];
     for (const fx of vfxSheets) {
       this.load.spritesheet(fx, `assets/sprites/${fx}.png`, { frameWidth: 128, frameHeight: 128 });
@@ -685,6 +688,7 @@ export class BattleScene extends Phaser.Scene {
       ...PLAYER_FACTION_ORDER.map((fid) => `cmd_${fid}`),
       'sapper',
       'sorceress',
+      'skeleton',
       ...specialistUnits,
       ...classicEnemyAtk,
       ...newEnemyUnits,
@@ -816,6 +820,9 @@ export class BattleScene extends Phaser.Scene {
       'fx_necro_raise',
       'fx_war_aura',
       'fx_earthquake',
+      'fx_level_up',
+      'fx_spike_snap',
+      'fx_dust_step',
     ];
     for (const fx of vfxAnims) {
       if (!this.anims.exists(`anim_${fx}`) && this.textures.exists(fx)) {
@@ -6207,7 +6214,7 @@ export class BattleScene extends Phaser.Scene {
       else if (destCol > fromCol) v.sprite.setFlipX(false);
       if (!unit.isFlying) {
         const fromPos = this.tileToScreen(fromCol, fromRow);
-        this.spawnBurst(fromPos.x, fromPos.y + 8, 0xd6c3a5, 5);
+        this.playVfxAnim('fx_dust_step', fromPos.x, fromPos.y + 6, 0.9);
       }
       this.tweens.add({
         targets: v.sprite,
@@ -6296,7 +6303,7 @@ export class BattleScene extends Phaser.Scene {
       else if (destCol > fromCol) v.sprite.setFlipX(false);
       if (!unit.isFlying) {
         const fromPos = this.tileToScreen(fromCol, fromRow);
-        this.spawnBurst(fromPos.x, fromPos.y + 8, 0xd6c3a5, 5);
+        this.playVfxAnim('fx_dust_step', fromPos.x, fromPos.y + 6, 0.9);
       }
       this.tweens.add({
         targets: v.container,
@@ -6572,6 +6579,7 @@ export class BattleScene extends Phaser.Scene {
     const pos = this.tileToScreen(col, row);
     gameAudio.playSfx('trap_snap');
     this.spawnBurst(pos.x, pos.y, 0xf59e0b, 14);
+    this.playVfxAnim('fx_spike_snap', pos.x, pos.y - 2, 1.25);
     enemy.slowTurns = 1;
     this.spawnFloatingText(pos.x, pos.y - 26, `SPIKE TRAP! -${trap.damage} SLOW`, '#fb923c');
     this.applyDamageToUnit(enemy, trap.damage, true, false, false, false);
@@ -6917,7 +6925,7 @@ export class BattleScene extends Phaser.Scene {
       }
       killer.heroicTitle = getHeroicTitle(killer.kind as PlayerUnitKind, killer.kills);
       gameAudio.playSfx('era_fanfare', 0.85);
-      this.playVfxAnim('fx_war_aura', pos.x, pos.y - 6, 1.35);
+      this.playVfxAnim('fx_level_up', pos.x, pos.y - 8, 1.4);
       this.spawnBurst(pos.x, pos.y, 0xfacc15, 18);
       this.spawnFloatingText(pos.x, pos.y - 38, `★★ ELITE: "${killer.heroicTitle}"!`, '#fde047', 160);
       this.refreshUnitVisual(killer);
@@ -6929,6 +6937,7 @@ export class BattleScene extends Phaser.Scene {
         killer.atk = Math.round(killer.atk * 1.1);
       }
       gameAudio.playSfx('buff');
+      this.playVfxAnim('fx_level_up', pos.x, pos.y - 8, 1.25);
       this.spawnBurst(pos.x, pos.y, 0xfacc15, 16);
       this.spawnFloatingText(pos.x, pos.y - 36, '★ VETERAN! (+10% & PROMOTION)', '#fde047', 160);
       const promoPaths = UNIT_PROMOTIONS[killer.kind as PlayerUnitKind];

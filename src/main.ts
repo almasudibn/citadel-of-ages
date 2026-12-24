@@ -184,8 +184,7 @@ async function boot(): Promise<void> {
   const titleRank = $('title-rank');
   const titleBestWave = $('title-best-wave');
   const titleMedals = $('title-medals');
-  const homeMapPreview = $('home-map-preview') as HTMLCanvasElement;
-  const homeMapCtx = homeMapPreview.getContext('2d');
+  const homeMapPreview = $('home-map-preview') as HTMLImageElement;
   const homeMapName = $('home-map-name');
   const homeMapSub = $('home-map-sub');
   const btnSaveHistory = $('btn-save-history') as HTMLButtonElement;
@@ -248,7 +247,7 @@ async function boot(): Promise<void> {
   const btnPauseCodex = $('btn-pause-codex') as HTMLButtonElement;
   const btnPauseRestart = $('btn-pause-restart') as HTMLButtonElement;
   const btnPauseMenuHome = $('btn-pause-menu-home') as HTMLButtonElement;
-  const btnFogToggle = $('btn-fog-toggle') as HTMLButtonElement;
+  const btnFogToggle = document.getElementById('btn-fog-toggle') as HTMLButtonElement | null;
   const btnQuickBattle = $('btn-quick-battle') as HTMLButtonElement;
   const btnEndlessStart = $('btn-endless-start') as HTMLButtonElement;
   const btnOpenSkirmish = $('btn-open-skirmish') as HTMLButtonElement;
@@ -424,7 +423,7 @@ async function boot(): Promise<void> {
     btn.style.setProperty('--biome-accent', m.biomeAccentHex);
     btn.innerHTML = `
       <div class="map-card-top">
-        <canvas class="map-thumb" width="44" height="44"></canvas>
+        <img class="map-thumb" src="assets/maps/${mid}.jpg" alt="${m.name}">
         <div style="display:flex; flex-direction:column; text-align:left; min-width:0;">
           <span class="map-name">${m.name}</span>
           <span class="map-biome">${m.biomeLabel}</span>
@@ -432,11 +431,6 @@ async function boot(): Promise<void> {
         </div>
       </div>
     `;
-    const thumb = btn.querySelector('.map-thumb') as HTMLCanvasElement | null;
-    const tCtx = thumb?.getContext('2d');
-    if (thumb && tCtx) {
-      drawRichMapCanvas(tCtx, mid, thumb.width, thumb.height);
-    }
     btn.addEventListener('click', () => {
       gameAudio.unlockAudio();
       gameAudio.playSfx('select', 0.8);
@@ -518,8 +512,7 @@ async function boot(): Promise<void> {
   }
 
   function renderHomeMapPreview(mapId: MapId): void {
-    if (!homeMapCtx) return;
-    drawRichMapCanvas(homeMapCtx, mapId, homeMapPreview.width, homeMapPreview.height);
+    homeMapPreview.src = `assets/maps/${mapId}.jpg`;
   }
 
   function syncSetupSelectionUI(snap: HudSnapshot): void {
@@ -590,9 +583,11 @@ async function boot(): Promise<void> {
     for (const [wc, btn] of waveButtons.entries()) {
       btn.classList.toggle('selected', wc === snap.waveCount);
     }
-    btnFogToggle.textContent = snap.fogOfWar ? 'ON' : 'OFF';
-    btnFogToggle.classList.toggle('active', snap.fogOfWar);
-    btnFogToggle.setAttribute('aria-pressed', snap.fogOfWar ? 'true' : 'false');
+    if (btnFogToggle) {
+      btnFogToggle.textContent = snap.fogOfWar ? 'ON' : 'OFF';
+      btnFogToggle.classList.toggle('active', snap.fogOfWar);
+      btnFogToggle.setAttribute('aria-pressed', snap.fogOfWar ? 'true' : 'false');
+    }
   }
 
   if (typeof ResizeObserver !== 'undefined') {
@@ -1987,11 +1982,40 @@ async function boot(): Promise<void> {
     battleScene.sabotageAdjacentBridge();
   });
 
-  btnFogToggle.addEventListener('click', () => {
+  btnFogToggle?.addEventListener('click', () => {
     gameAudio.unlockAudio();
     gameAudio.playSfx('select', 0.8);
     battleScene.setBattleSetup({ fogOfWar: !battleScene.fogOfWar });
   });
+
+  // Android Hardware Back-Button Handler: close any open modal before exiting!
+  void CapApp.addListener('backButton', () => {
+    const modalIds = [
+      'market-overlay',
+      'settings-overlay',
+      'hotseat-overlay',
+      'map-studio-overlay',
+      'codex-overlay',
+      'saves-overlay',
+      'skirmish-overlay',
+      'campaign-overlay',
+      'legends-overlay',
+      'pause-overlay',
+    ];
+    for (const id of modalIds) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains('hud-hidden')) {
+        el.classList.add('hud-hidden');
+        return;
+      }
+    }
+    if (battleScene.screenState === 'playing') {
+      pauseOverlay.classList.remove('hud-hidden');
+      battleScene.refreshHud();
+    } else {
+      void CapApp.exitApp();
+    }
+  }).catch(() => {});
 
   btnPauseMenu.addEventListener('click', () => {
     gameAudio.playSfx('select', 0.8);

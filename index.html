@@ -752,12 +752,13 @@
       }
     }
     .map-thumb {
-      width: 42px;
-      height: 42px;
-      border-radius: 4px;
+      width: 48px;
+      height: 48px;
+      border-radius: 5px;
       border: 1.5px solid var(--panel-border);
-      image-rendering: pixelated;
+      object-fit: cover;
       flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
     }
     .settings-row {
       display: flex;
@@ -3367,7 +3368,7 @@
             <div class="medals-pill" id="title-medals">MEDALS: 0</div>
           </div>
           <div class="home-map-box">
-            <canvas id="home-map-preview" width="80" height="80"></canvas>
+            <img id="home-map-preview" src="assets/maps/river_crossing.jpg" alt="Map Preview" style="width: 80px; height: 80px; border-radius: 6px; border: 1.5px solid var(--panel-border); object-fit: cover; flex-shrink: 0; box-shadow: 0 2px 8px rgba(0,0,0,0.6);">
             <div class="home-map-info">
               <span class="home-map-title" id="home-map-name">RIVER CROSSING</span>
               <span class="home-map-sub" id="home-map-sub">Rome vs Raiders • Defense • 10×10</span>
@@ -3462,10 +3463,6 @@
             <div class="mode-pills" id="mode-pills" role="radiogroup" aria-label="Select Game Mode"></div>
             <div class="difficulty-pills" id="difficulty-pills" role="radiogroup" aria-label="Select Difficulty"></div>
             <div class="wave-pills" id="wave-pills" role="radiogroup" aria-label="Select Wave Duration"></div>
-            <div class="fog-toggle-row">
-              <span>FOG OF WAR (SCOUTING)</span>
-              <button id="btn-fog-toggle" class="fog-toggle-btn" type="button" aria-pressed="false">OFF</button>
-            </div>
           </div>
         </div>
       </div>
