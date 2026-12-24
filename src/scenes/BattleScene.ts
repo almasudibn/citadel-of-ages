@@ -177,6 +177,7 @@ import {
   getAttackTargets,
   getEffectiveAttackPower,
   getEffectiveAttackRange,
+  getHardCounterTag,
   getHealTargets,
   getReachableRelicSpawnTiles,
   getReachableTiles,
@@ -367,6 +368,7 @@ export class BattleScene extends Phaser.Scene {
   public hotseatMode = false;
   public hotseatSeats: HotseatSeatConfig[] = [];
   public activeHotseatSeatIdx = 0;
+  private hotseatTreasuries = new Map<number, { gold: number; wood: number }>();
   private customRules: CustomMapRules | null = null;
   private commanderDeaths = 0;
   private commanderLastLevel = 1;
@@ -1711,6 +1713,7 @@ export class BattleScene extends Phaser.Scene {
     unit.col = rec.fromCol;
     unit.row = rec.fromRow;
     unit.hasMoved = false;
+    unit.movedTilesThisTurn = 0;
 
     const v = this.unitVisuals.get(unit.id);
     const targetPos = this.tileToScreen(rec.fromCol, rec.fromRow);
@@ -1720,6 +1723,7 @@ export class BattleScene extends Phaser.Scene {
       this.busyAnimating = false;
       this.redrawCommanderAura();
       this.refreshAllPlayerAuraVisuals();
+      this.redrawFogOfWar();
       this.spawnFloatingText(targetPos.x, targetPos.y - 18, 'MOVE UNDONE', '#93c5fd');
       this.selectUnit(unit);
     };
@@ -1745,6 +1749,19 @@ export class BattleScene extends Phaser.Scene {
       if (!u.hasMoved) return true;
       if (u.kind === 'priestess') {
         return getHealTargets(u, this.units).length > 0;
+      }
+      if (
+        (u.kind === 'sapper' || u.kind === 'master_engineer') &&
+        (this.getRepairTargetForUnit(u) !== null ||
+          (this.wood >= OUTPOST_WOOD_COST && this.getFreeAdjacentTile(u.col, u.row) !== null))
+      ) {
+        return true;
+      }
+      if (
+        u.kind === 'sorceress' &&
+        this.tombstones.some((ts) => manhattan({ col: u.col, row: u.row }, { col: ts.col, row: ts.row }) === 1)
+      ) {
+        return true;
       }
       if (
         u.kind === 'sapper' &&
@@ -1843,6 +1860,11 @@ export class BattleScene extends Phaser.Scene {
       tombstones: this.tombstones.map((t) => ({ ...t })),
       brokenBridges: this.brokenBridges.map((bb) => ({ ...bb })),
       fogOfWar: this.fogOfWar,
+      dayPhase: this.dayPhase,
+      dayNightEnabled: this.dayNightEnabled,
+      scorchedTiles: this.scorchedTiles.map((s) => ({ ...s })),
+      fieldOutposts: this.fieldOutposts.map((o) => ({ ...o })),
+      customRules: this.customRules ? { ...this.customRules } : null,
       mapId: this.mapId,
       difficulty: this.difficulty,
       endlessMode: this.endlessMode,
@@ -1906,6 +1928,10 @@ export class BattleScene extends Phaser.Scene {
     this.gameMode = save.gameMode ?? 'defense';
     this.enemyFortress = save.enemyFortress ? { ...save.enemyFortress } : null;
     this.fogOfWar = Boolean(save.fogOfWar);
+    this.dayPhase = save.dayPhase ?? 'day';
+    this.dayNightEnabled = save.dayNightEnabled !== false;
+    this.customRules = save.customRules ? { ...save.customRules } : null;
+    this.clearScorchedAndOutposts();
     gameAudio.setActiveFaction(this.playerFaction);
     this.mapId = save.mapId;
     this.difficulty = save.difficulty;
@@ -1913,6 +1939,20 @@ export class BattleScene extends Phaser.Scene {
     this.bestWave = readBestWaveSync();
     setActiveMap(this.mapId);
     this.rebuildMapVisuals();
+    this.refreshCitadelTexture();
+    for (const st of save.scorchedTiles ?? []) {
+      this.addScorchedTile(st.col, st.row, st.turnsLeft);
+    }
+    for (const op of save.fieldOutposts ?? []) {
+      this.fieldOutposts.push({ ...op });
+      const pos = this.tileToScreen(op.col, op.row);
+      const container = this.add.container(pos.x, pos.y);
+      const sprite = this.add.image(0, -4, 'watchtower').setDisplaySize(this.tileSize * 0.72, this.tileSize * 0.72).setTint(0x93c5fd);
+      container.add(sprite);
+      this.propLayer.add(container);
+      this.outpostVisuals.set(op.id, { container, sprite });
+    }
+    this.updateDayNightVisual();
 
     this.classicalDoctrine = save.classicalDoctrine;
     this.ironDoctrine = save.ironDoctrine;
@@ -2120,6 +2160,14 @@ export class BattleScene extends Phaser.Scene {
 
   private resetMatch(beginPlaying: boolean): void {
     this.clearDynamicVisuals();
+    this.clearScorchedAndOutposts();
+    this.dayPhase = 'day';
+    this.pendingPromotion = null;
+    if (!beginPlaying) {
+      this.hotseatMode = false;
+      this.customRules = null;
+    }
+    this.updateDayNightVisual();
 
     const meta = getMetaBonuses();
     this.phase = 'player';
@@ -3127,8 +3175,10 @@ export class BattleScene extends Phaser.Scene {
   ): UnitData {
     const base = ENEMY_BASE_STATS[kind];
     const diff = DIFFICULTIES[this.difficulty];
-    const scaledMaxHp = Math.max(1, Math.round((base.maxHp + hpBonus) * diff.hpMult * extraHpMult));
-    const scaledAtk = Math.max(1, Math.round((base.atk + atkBonus) * diff.atkMult));
+    const customHpMult = this.customRules?.enemyHpMult ?? 1;
+    const customAtkMult = this.customRules?.enemyAtkMult ?? 1;
+    const scaledMaxHp = Math.max(1, Math.round((base.maxHp + hpBonus) * diff.hpMult * extraHpMult * customHpMult));
+    const scaledAtk = Math.max(1, Math.round((base.atk + atkBonus) * diff.atkMult * customAtkMult));
     const ef = ENEMY_FACTIONS[this.enemyFaction];
     const enemyName =
       this.enemyFaction === 'raiders'
@@ -3315,6 +3365,24 @@ export class BattleScene extends Phaser.Scene {
       const pos = this.tileToScreen(feat.col, feat.row);
       feat.img.setPosition(pos.x, pos.y);
       feat.img.setDisplaySize(this.tileSize * 0.92, this.tileSize * 0.92);
+    }
+
+    // Reposition Scorched Fire tiles & Field Outposts cleanly on resize / Portrait <-> Landscape
+    for (const st of this.scorchedTiles) {
+      const rect = this.scorchedVisuals.get(coordKey(st.col, st.row));
+      if (rect) {
+        const pos = this.tileToScreen(st.col, st.row);
+        rect.setPosition(pos.x, pos.y);
+        rect.setSize(this.tileSize * 0.88, this.tileSize * 0.88);
+      }
+    }
+    for (const op of this.fieldOutposts) {
+      const ov = this.outpostVisuals.get(op.id);
+      if (ov) {
+        const pos = this.tileToScreen(op.col, op.row);
+        ov.container.setPosition(pos.x, pos.y);
+        ov.sprite.setDisplaySize(this.tileSize * 0.72, this.tileSize * 0.72);
+      }
     }
 
     // Resource tile overlays
@@ -3538,6 +3606,9 @@ export class BattleScene extends Phaser.Scene {
     }
     for (const cp of this.capturePoints) {
       if (cp.owner === 'player') reveal(cp.col, cp.row, 3);
+    }
+    for (const op of this.fieldOutposts) {
+      if (op.hp > 0) reveal(op.col, op.row, 3);
     }
 
     this.fogGraphics.fillStyle(0x0b0a09, 0.72);
@@ -4130,7 +4201,9 @@ export class BattleScene extends Phaser.Scene {
                 this.units,
                 this.classicalDoctrine,
                 this.playerFaction,
-                this.weather
+                this.weather,
+                this.enemyFaction,
+                this.dayPhase
               );
               const damage = dmgRes.damage;
               const isKill = damage >= enemy.hp;
@@ -4147,12 +4220,18 @@ export class BattleScene extends Phaser.Scene {
                   ).damage
                 : 0;
               const isFlank = isFlankedByPlayer(enemy, this.units);
-              const isCharge = selUnit.kind === 'cavalry' && (selUnit.movedTilesThisTurn ?? 0) >= 2;
+              const isCharge = (selUnit.kind === 'cavalry' || selUnit.kind === 'war_chariot') && (selUnit.movedTilesThisTurn ?? 0) >= 2;
               const isAimed = selUnit.kind === 'archer' && !selUnit.hasMoved;
-              const isAir =
-                Boolean(enemy.isFlying) &&
-                (selUnit.kind === 'archer' || selUnit.kind === 'sorceress' || selUnit.kind === 'sky_guardian');
-              const comboTag = isAir ? ' AIR' : isCharge ? ' CHG' : isAimed ? ' AIM' : isFlank ? ' FLANK' : '';
+              const hc = getHardCounterTag(selUnit, enemy);
+              const comboTag = hc.tag
+                ? ` ${hc.tag}`
+                : isCharge
+                  ? ' CHG'
+                  : isAimed
+                    ? ' AIM'
+                    : isFlank
+                      ? ' FLANK'
+                      : '';
               const labelText = isKill
                 ? `KILL! -${damage}`
                 : willCounter
@@ -4527,7 +4606,13 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private getRepairTargetForUnit(unit: UnitData | undefined): RepairTargetInfo | null {
-    if (!unit || unit.faction !== 'player' || unit.kind !== 'hoplite' || unit.hp <= 0 || unit.hasAttacked) {
+    if (
+      !unit ||
+      unit.faction !== 'player' ||
+      (unit.kind !== 'hoplite' && unit.kind !== 'sapper' && unit.kind !== 'master_engineer') ||
+      unit.hp <= 0 ||
+      unit.hasAttacked
+    ) {
       return null;
     }
 
@@ -4606,29 +4691,30 @@ export class BattleScene extends Phaser.Scene {
     unit.hasMoved = true;
     this.undoHistory = [];
 
+    const repairAmt = unit.kind === 'master_engineer' ? 40 : REPAIR_HEAL_AMOUNT;
     let healed = 0;
     const pos = this.tileToScreen(target.col, target.row);
 
     if (target.type === 'citadel') {
-      healed = Math.min(this.citadelMaxHp - this.citadelHp, REPAIR_HEAL_AMOUNT);
-      this.citadelHp = Math.min(this.citadelMaxHp, this.citadelHp + REPAIR_HEAL_AMOUNT);
+      healed = Math.min(this.citadelMaxHp - this.citadelHp, repairAmt);
+      this.citadelHp = Math.min(this.citadelMaxHp, this.citadelHp + repairAmt);
       this.updateCitadelHpBar();
     } else if (target.type === 'wonder' && this.wonder && this.wonder.hp > 0) {
-      healed = Math.min(this.wonder.maxHp - this.wonder.hp, REPAIR_HEAL_AMOUNT);
-      this.wonder.hp = Math.min(this.wonder.maxHp, this.wonder.hp + REPAIR_HEAL_AMOUNT);
+      healed = Math.min(this.wonder.maxHp - this.wonder.hp, repairAmt);
+      this.wonder.hp = Math.min(this.wonder.maxHp, this.wonder.hp + repairAmt);
       this.refreshWonderVisual(this.wonder);
     } else if (target.type === 'tower' && target.id) {
       const t = this.towers.find((x) => x.id === target.id && x.hp > 0);
       if (t) {
-        healed = Math.min(t.maxHp - t.hp, REPAIR_HEAL_AMOUNT);
-        t.hp = Math.min(t.maxHp, t.hp + REPAIR_HEAL_AMOUNT);
+        healed = Math.min(t.maxHp - t.hp, repairAmt);
+        t.hp = Math.min(t.maxHp, t.hp + repairAmt);
         this.refreshTowerVisual(t);
       }
     } else if (target.type === 'barricade' && target.id) {
       const b = this.barricades.find((x) => x.id === target.id && x.hp > 0);
       if (b) {
-        healed = Math.min(b.maxHp - b.hp, REPAIR_HEAL_AMOUNT);
-        b.hp = Math.min(b.maxHp, b.hp + REPAIR_HEAL_AMOUNT);
+        healed = Math.min(b.maxHp - b.hp, repairAmt);
+        b.hp = Math.min(b.maxHp, b.hp + repairAmt);
         this.refreshBarricadeVisual(b);
       }
     }
@@ -5390,7 +5476,7 @@ export class BattleScene extends Phaser.Scene {
   private getAdjacentBridgeForSelected(): TileCoord | null {
     if (!this.selectedUnitId || this.phase !== 'player') return null;
     const u = this.units.find((x) => x.id === this.selectedUnitId && x.hp > 0);
-    if (!u || u.kind !== 'sapper' || u.hasAttacked) return null;
+    if (!u || (u.kind !== 'sapper' && u.kind !== 'master_engineer') || u.hasAttacked) return null;
     const dirs = [
       { dc: 0, dr: -1 },
       { dc: 0, dr: 1 },
@@ -5530,8 +5616,17 @@ export class BattleScene extends Phaser.Scene {
     if (this.screenState !== 'playing' || this.phase !== 'player' || !this.selectedUnitId) return null;
     const unit = this.units.find((u) => u.id === this.selectedUnitId && u.hp > 0);
     if (!unit || unit.faction !== 'player' || unit.hasAttacked) return null;
-    // War Elephants and Cavalry are too large to garrison inside towers
-    if (unit.kind === 'war_elephant' || unit.kind === 'cavalry') return null;
+    // Large mounted, siege, and flying units cannot garrison inside watchtowers
+    if (
+      unit.kind === 'war_elephant' ||
+      unit.kind === 'cavalry' ||
+      unit.kind === 'war_chariot' ||
+      unit.kind === 'camel_archer' ||
+      unit.kind === 'mobile_catapult' ||
+      unit.kind === 'sky_guardian'
+    ) {
+      return null;
+    }
 
     const adj = this.towers.find(
       (t) =>
@@ -6824,7 +6919,8 @@ export class BattleScene extends Phaser.Scene {
       this.classicalDoctrine,
       this.playerFaction,
       this.weather,
-      this.enemyFaction
+      this.enemyFaction,
+      this.dayPhase
     );
     this.applyDamageToUnit(
       defender,
@@ -6837,6 +6933,26 @@ export class BattleScene extends Phaser.Scene {
       res.reducedByAura,
       res.reducedByPhalanx || res.reducedByGreece
     );
+
+    // Fire Alchemist & War Chariot: 50% Splash / Trample damage to orthogonally adjacent enemies!
+    if (attacker.faction === 'player' && (attacker.kind === 'alchemist' || attacker.kind === 'war_chariot')) {
+      const splashDmg = Math.max(1, Math.round(res.damage * 0.5));
+      const adjFoes = this.units.filter(
+        (u) =>
+          u.hp > 0 &&
+          u.faction === 'enemy' &&
+          u.id !== defender.id &&
+          manhattan({ col: u.col, row: u.row }, { col: defender.col, row: defender.row }) === 1
+      );
+      for (const adj of adjFoes) {
+        this.applyDamageToUnit(adj, splashDmg, true, false, false, true, attacker);
+        if (attacker.kind === 'alchemist' && adj.hp > 0) {
+          adj.burnTurns = 2;
+          adj.burnDmg = 5;
+          this.addScorchedTile(adj.col, adj.row, 2);
+        }
+      }
+    }
 
     // Enemy Egypt Faction Passive: Solar Burn (6 DMG for 2 turns)
     if (
@@ -7025,6 +7141,23 @@ export class BattleScene extends Phaser.Scene {
         if (defender.kind === 'battering_ram' || defender.kind === 'enemy_siege_tower') {
           this.wood += 15;
           this.spawnFloatingText(pos.x, pos.y - 48, '+15W SALVAGE!', '#86efac', 150);
+        }
+        // Enemy Demolitionist explodes on death (12 AoE DMG to adjacent player units & barricades!)
+        if (defender.kind === 'enemy_demolitionist') {
+          gameAudio.playSfx('catapult_explosion', 0.9);
+          this.playVfxAnim('fx_explosion', pos.x, pos.y - 4, 1.4);
+          this.spawnFloatingText(pos.x, pos.y - 44, '💥 DEMOLITION BLAST!', '#fb923c', 80);
+          for (const pu of this.units) {
+            if (pu.hp > 0 && pu.faction === 'player' && manhattan({ col: pu.col, row: pu.row }, { col: defender.col, row: defender.row }) === 1) {
+              this.applyDamageToUnit(pu, 12, false, false, false, true);
+            }
+          }
+          for (const br of this.barricades) {
+            if (br.hp > 0 && manhattan({ col: br.col, row: br.row }, { col: defender.col, row: defender.row }) === 1) {
+              br.hp = Math.max(0, br.hp - 18);
+              this.refreshBarricadeVisual(br);
+            }
+          }
         }
         if (defender.kind === 'raider_warlord') {
           this.gold += 30;
@@ -7376,9 +7509,19 @@ export class BattleScene extends Phaser.Scene {
         : tower.atk;
     const isAntiAirShot =
       Boolean(target.isFlying) && (tower.kind === 'watchtower' || tower.kind === 'ballista' || isGarrisonLightShot);
+    // Master Engineer adjacent tower boost (+20% ATK!)
+    const hasAdjEngineer = this.units.some(
+      (u) =>
+        u.hp > 0 &&
+        u.faction === 'player' &&
+        u.kind === 'master_engineer' &&
+        chebyshev({ col: u.col, row: u.row }, { col: tower.col, row: tower.row }) === 1
+    );
+    const boostedTowerAtk =
+      hasAdjEngineer && !isGarrisonLightShot ? Math.round(baseTowerAtk * 1.2) : baseTowerAtk;
     const effectiveTowerAtk = isAntiAirShot
-      ? Math.round(baseTowerAtk * (1 + ANTI_AIR_ATK_BONUS))
-      : baseTowerAtk;
+      ? Math.round(boostedTowerAtk * (1 + ANTI_AIR_ATK_BONUS))
+      : boostedTowerAtk;
     const fromPos = this.tileToScreen(tower.col, tower.row);
     const toPos = this.tileToScreen(target.col, target.row);
     const projStyle: ProjectileStyle = isGarrisonLightShot
@@ -7505,6 +7648,56 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    // 2b. Enemy Necromancer raises undead Raider from any Tombstone within 2 tiles!
+    const necros = this.units.filter((u) => u.hp > 0 && u.faction === 'enemy' && u.kind === 'enemy_necromancer');
+    for (const necro of necros) {
+      const tsIdx = this.tombstones.findIndex(
+        (ts) =>
+          manhattan({ col: necro.col, row: necro.row }, { col: ts.col, row: ts.row }) <= 2 &&
+          !this.isTileOccupied(ts.col, ts.row)
+      );
+      if (tsIdx >= 0) {
+        const [ts] = this.tombstones.splice(tsIdx, 1);
+        const tv = this.tombstoneVisuals.get(ts.id);
+        if (tv) {
+          tv.container.destroy();
+          this.tombstoneVisuals.delete(ts.id);
+        }
+        this.spawnEnemyUnit('raider', ts.col, ts.row, 0, 0);
+        const tp = this.tileToScreen(ts.col, ts.row);
+        this.playVfxAnim('fx_necro_raise', tp.x, tp.y - 6, 1.3);
+        this.spawnFloatingText(tp.x, tp.y - 24, '💀 UNDEAD RAISED!', '#d8b4fe');
+      }
+    }
+
+    // 2c. Enemy War Drummer plays war aura VFX & enemies attack adjacent Field Outposts
+    for (const dr of this.units) {
+      if (dr.hp > 0 && dr.faction === 'enemy' && dr.kind === 'enemy_drummer') {
+        const dp = this.tileToScreen(dr.col, dr.row);
+        this.playVfxAnim('fx_war_aura', dp.x, dp.y - 4, 1.15);
+      }
+    }
+    for (let i = this.fieldOutposts.length - 1; i >= 0; i--) {
+      const op = this.fieldOutposts[i];
+      const attacker = this.units.find(
+        (u) => u.hp > 0 && u.faction === 'enemy' && manhattan({ col: u.col, row: u.row }, { col: op.col, row: op.row }) <= 1
+      );
+      if (attacker) {
+        op.hp -= attacker.atk;
+        const opPos = this.tileToScreen(op.col, op.row);
+        if (op.hp <= 0) {
+          this.outpostVisuals.get(op.id)?.container.destroy();
+          this.outpostVisuals.delete(op.id);
+          this.fieldOutposts.splice(i, 1);
+          this.spawnBurst(opPos.x, opPos.y, 0xef4444, 12);
+          this.spawnFloatingText(opPos.x, opPos.y - 22, 'OUTPOST DESTROYED!', '#f87171');
+          this.redrawFogOfWar();
+        } else {
+          this.spawnFloatingText(opPos.x, opPos.y - 18, `OUTPOST -${attacker.atk}`, '#fca5a5');
+        }
+      }
+    }
+
     // 3. Conquest Mode: Enemy War Fortress fires defensive arrows (Range 2, 12 DMG)
     if (this.enemyFortress && this.enemyFortress.hp > 0) {
       const fPos = this.enemyFortress;
@@ -7586,7 +7779,8 @@ export class BattleScene extends Phaser.Scene {
       this.barricades,
       this.wonder,
       this.difficulty,
-      this.capturePoints
+      this.capturePoints,
+      this.enemyFortress
     );
 
     if (path.length > 0) {
@@ -8081,14 +8275,33 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
-    // Hotseat Pass-Device Banner for multi-human seats
+    // True Multi-Player Local Hotseat Turn-Swap (switches active seat, treasury & team control!)
     if (this.hotseatMode && this.hotseatSeats.length > 1) {
       const humanSeats = this.hotseatSeats.filter((s) => s.control === 'human');
       if (humanSeats.length > 1) {
+        const prevSeat = humanSeats[this.activeHotseatSeatIdx] ?? humanSeats[0];
+        this.hotseatTreasuries.set(prevSeat.seatIndex, { gold: this.gold, wood: this.wood });
         this.activeHotseatSeatIdx = (this.activeHotseatSeatIdx + 1) % humanSeats.length;
         const curSeat = humanSeats[this.activeHotseatSeatIdx];
+        const savedTr = this.hotseatTreasuries.get(curSeat.seatIndex) ?? { gold: STARTING_GOLD, wood: STARTING_WOOD };
+        this.gold = savedTr.gold;
+        this.wood = savedTr.wood;
+        this.playerFaction = curSeat.faction;
+        this.refreshCitadelTexture();
+        // Flip active team units to 'player' (controllable) and rival teams to 'enemy'
+        for (const u of this.units) {
+          if (u.hp <= 0) continue;
+          const uTeam = u.team ?? this.hotseatSeats[0].team;
+          u.faction = uTeam === curSeat.team ? 'player' : 'enemy';
+          if (u.faction === 'player') {
+            u.hasMoved = false;
+            u.hasAttacked = false;
+          }
+          this.refreshUnitVisual(u);
+        }
+        gameAudio.setActiveFaction(this.playerFaction);
         gameEvents.emit('banner', {
-          text: `PASS DEVICE → ${PLAYER_FACTIONS[curSeat.faction].name.toUpperCase()} (TEAM ${curSeat.team})`,
+          text: `PASS DEVICE → P${curSeat.seatIndex + 1} ${PLAYER_FACTIONS[curSeat.faction].name.toUpperCase()} (TEAM ${curSeat.team})`,
           kind: 'era',
         });
       }

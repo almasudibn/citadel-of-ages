@@ -480,6 +480,21 @@ export function validateBattleSave(raw: unknown): BattleSaveData | null {
     tombstones,
     brokenBridges,
     fogOfWar: Boolean(d.fogOfWar),
+    dayPhase: d.dayPhase === 'dusk' || d.dayPhase === 'night' ? d.dayPhase : 'day',
+    dayNightEnabled: d.dayNightEnabled !== false,
+    scorchedTiles: Array.isArray(d.scorchedTiles)
+      ? d.scorchedTiles.filter(
+          (s): s is import('./types').ScorchedTileData =>
+            Boolean(s && typeof s === 'object' && isValidCoord((s as Record<string, unknown>).col, (s as Record<string, unknown>).row))
+        )
+      : [],
+    fieldOutposts: Array.isArray(d.fieldOutposts)
+      ? d.fieldOutposts.filter(
+          (o): o is import('./types').FieldOutpostData =>
+            Boolean(o && typeof o === 'object' && isValidCoord((o as Record<string, unknown>).col, (o as Record<string, unknown>).row))
+        )
+      : [],
+    customRules: d.customRules && typeof d.customRules === 'object' ? (d.customRules as import('./types').CustomMapRules) : null,
     mapId: isValidMapId(d.mapId) ? d.mapId : 'river_crossing',
     difficulty: isValidDifficulty(d.difficulty) ? d.difficulty : 'standard',
     endlessMode,

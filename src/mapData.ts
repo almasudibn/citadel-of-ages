@@ -1384,9 +1384,24 @@ export const MAPS: Record<MapId, MapConfig> = {
   }),
 };
 
+const DEFAULT_RIVER_CROSSING: MapConfig = {
+  ...MAPS.river_crossing,
+  rawMap: [...MAPS.river_crossing.rawMap],
+  grid: MAPS.river_crossing.grid.map((r) => [...r]),
+};
+
 let activeMapId: MapId = 'river_crossing';
+let customMapActive = false;
 
 export function setActiveMap(mapId: MapId): void {
+  if (customMapActive) {
+    MAPS['river_crossing'] = {
+      ...DEFAULT_RIVER_CROSSING,
+      rawMap: [...DEFAULT_RIVER_CROSSING.rawMap],
+      grid: DEFAULT_RIVER_CROSSING.grid.map((r) => [...r]),
+    };
+    customMapActive = false;
+  }
   if (mapId in MAPS) {
     activeMapId = mapId;
     const m = MAPS[mapId];
@@ -2607,6 +2622,7 @@ export function applyCustomMapToEngine(cfg: import('./types').CustomMapConfig): 
   };
   MAPS['river_crossing'] = customCfg;
   activeMapId = 'river_crossing';
+  customMapActive = true;
   GRID_SIZE = N;
   CITADEL_POS = { ...CITADEL_POS };
 }

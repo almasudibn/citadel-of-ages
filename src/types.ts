@@ -507,6 +507,11 @@ export interface BattleSaveData {
   tombstones?: TombstoneData[];
   brokenBridges?: BrokenBridgeData[];
   fogOfWar?: boolean;
+  dayPhase?: DayPhase;
+  dayNightEnabled?: boolean;
+  scorchedTiles?: ScorchedTileData[];
+  fieldOutposts?: FieldOutpostData[];
+  customRules?: CustomMapRules | null;
   commanderDeaths?: number;
   commanderLastLevel?: number;
   commanderLastXp?: number;

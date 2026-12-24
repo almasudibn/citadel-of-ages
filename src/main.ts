@@ -22,9 +22,11 @@ import {
   WAVE_DURATION_OPTIONS,
   WONDER_HEAL_AMOUNT,
   WONDER_MAX_HP,
+  deleteCustomMap,
   getFactionUnitName,
   getFactionUnitTextureKey,
   isEraAtLeast,
+  loadCustomMaps,
   saveCustomMap,
 } from './mapData';
 import {
@@ -2366,10 +2368,41 @@ async function boot(): Promise<void> {
     },
     createdAt: Date.now(),
   });
+  const studioSavedListEl = document.getElementById('studio-saved-list');
+  const renderStudioSavedMaps = () => {
+    if (!studioSavedListEl) return;
+    const savedMaps = loadCustomMaps();
+    studioSavedListEl.innerHTML = '';
+    for (const cm of savedMaps) {
+      const row = document.createElement('div');
+      row.className = 'save-slot-row';
+      row.style.padding = '5px 8px';
+      row.innerHTML = `
+        <div class="save-slot-info">
+          <span class="save-slot-title" style="font-size:9.5px;">${cm.name} (${cm.size}×${cm.size})</span>
+          <span class="save-slot-sub" style="font-size:8.5px;">${cm.rules.startingGold}G ${cm.rules.startingWood}W • ${cm.rules.maxWaves}W</span>
+        </div>
+        <div class="save-slot-actions">
+          <button type="button" class="save-resume-btn" data-act="play" style="font-size:9px; padding:4px 7px;">PLAY</button>
+          <button type="button" class="save-del-btn" data-act="del" style="font-size:9px; padding:4px 6px;">✕</button>
+        </div>
+      `;
+      row.querySelector('[data-act="play"]')?.addEventListener('click', () => {
+        studioOverlay?.classList.add('hud-hidden');
+        battleScene.startCustomMapGame(cm);
+      });
+      row.querySelector('[data-act="del"]')?.addEventListener('click', () => {
+        deleteCustomMap(cm.id);
+        renderStudioSavedMaps();
+      });
+      studioSavedListEl.appendChild(row);
+    }
+  };
   document.getElementById('btn-open-studio')?.addEventListener('click', () => {
     gameAudio.unlockAudio();
     gameAudio.playSfx('select', 0.85);
     if (studioGrid.length === 0) initStudioGrid(10);
+    renderStudioSavedMaps();
     studioOverlay?.classList.remove('hud-hidden');
   });
   document.getElementById('btn-studio-close')?.addEventListener('click', () => {
@@ -2377,6 +2410,7 @@ async function boot(): Promise<void> {
   });
   document.getElementById('btn-studio-save')?.addEventListener('click', () => {
     saveCustomMap(buildStudioConfig());
+    renderStudioSavedMaps();
     gameAudio.playSfx('gold_pickup', 0.9);
     showBanner('CUSTOM MAP SAVED!', 'era');
   });

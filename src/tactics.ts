@@ -105,7 +105,15 @@ export function isPlayerMeleeUnit(unit: UnitData): boolean {
       unit.kind === 'sapper' ||
       unit.kind === 'cavalry' ||
       unit.kind === 'war_elephant' ||
-      unit.kind === 'commander')
+      unit.kind === 'commander' ||
+      unit.kind === 'skeleton' ||
+      unit.kind === 'assassin' ||
+      unit.kind === 'berserker' ||
+      unit.kind === 'royal_bodyguard' ||
+      unit.kind === 'banner_bearer' ||
+      unit.kind === 'war_chariot' ||
+      unit.kind === 'beastmaster' ||
+      unit.kind === 'master_engineer')
   );
 }
 
@@ -192,12 +200,32 @@ export function getEffectiveAttackPower(
   unit: UnitData,
   units?: UnitData[],
   weather: WeatherType = 'clear',
-  target?: UnitData
+  target?: UnitData,
+  dayPhase: import('./types').DayPhase = 'day'
 ): number {
   if (unit.atk <= 0) return 0;
   let base = unit.atk + (unit.atkBuffTurns > 0 ? unit.atkBuff : 0);
   if (units && isAdjacentToCommander(unit, units)) {
     base = Math.round(base * (1 + COMMANDER_AURA_BONUS));
+  }
+  // Enemy War Drummer aura (+20% ATK to adjacent enemy allies)
+  if (
+    units &&
+    unit.faction === 'enemy' &&
+    unit.kind !== 'enemy_drummer' &&
+    units.some(
+      (d) =>
+        d.hp > 0 &&
+        d.faction === 'enemy' &&
+        d.kind === 'enemy_drummer' &&
+        chebyshev({ col: d.col, row: d.row }, { col: unit.col, row: unit.row }) === 1
+    )
+  ) {
+    base = Math.round(base * 1.2);
+  }
+  // Night Stalker bonus (+15% ATK at Night for Assassins & Beastmasters)
+  if (dayPhase === 'night' && (unit.kind === 'assassin' || unit.kind === 'beastmaster' || unit.kind === 'enemy_assassin')) {
+    base = Math.round(base * 1.15);
   }
   // Banner Bearer secondary aura (+15% ATK to adjacent allies)
   if (
@@ -313,9 +341,10 @@ export function computeDamage(
   classicalDoctrine?: ClassicalDoctrine | null,
   playerFaction?: PlayerFactionId,
   weather: WeatherType = 'clear',
-  enemyFaction?: EnemyFactionId
+  enemyFaction?: EnemyFactionId,
+  dayPhase: import('./types').DayPhase = 'day'
 ): DamageResult {
-  const raw = getEffectiveAttackPower(attacker, allUnits, weather, defender);
+  const raw = getEffectiveAttackPower(attacker, allUnits, weather, defender, dayPhase);
   let extraDefMult = 1;
   let reducedByAura = false;
   let reducedByPhalanx = false;
@@ -827,7 +856,8 @@ export function chooseEnemyMove(
   barricades: BarricadeData[] = [],
   wonder: WonderData | null = null,
   difficulty: DifficultyId = 'standard',
-  capturePoints: CapturePointData[] = []
+  capturePoints: CapturePointData[] = [],
+  enemyFortress: import('./types').EnemyFortressData | null = null
 ): TileCoord[] {
   if (manhattan({ col: enemy.col, row: enemy.row }, CITADEL_POS) <= enemy.attackRange) {
     return [];
@@ -963,6 +993,18 @@ export function chooseEnemyMove(
       if (aheadOfAll) score += difficulty === 'commander' ? 3.5 : 2.8;
     }
 
+    // Conquest Defensive AI: intercept player units threatening the Enemy War Fortress!
+    if (enemyFortress && enemyFortress.hp > 0) {
+      const fortThreat = playerUnits.find(
+        (pu) => manhattan({ col: pu.col, row: pu.row }, { col: enemyFortress.col, row: enemyFortress.row }) <= 4
+      );
+      if (fortThreat && manhattan({ col: enemy.col, row: enemy.row }, { col: enemyFortress.col, row: enemyFortress.row }) <= 8) {
+        const dThreat = manhattan({ col, row }, { col: fortThreat.col, row: fortThreat.row });
+        if (dThreat <= enemy.attackRange) score -= 5.0;
+        else score -= Math.max(0, 6 - dThreat) * 0.7;
+      }
+    }
+
     // Smart AI (Normal & Hard): Focus-fire killable targets, hunt fragile backline, and steal player Villages!
     if (difficulty !== 'casual' && enemy.kind !== 'battering_ram') {
       const isHard = difficulty === 'commander';
@@ -1015,9 +1057,12 @@ export function chooseEnemyMove(
       }
     }
 
+    // Big-Map Road March: on maps >= 20x20, slow enemies starting on Stone Road get +1 MOV!
+    const roadMarchBonus =
+      GRID_SIZE >= 20 && enemy.moveRange <= 2 && getTerrainAt(enemy.col, enemy.row) === 'road' ? 1 : 0;
     const enemyEffectiveMove = Math.max(
       1,
-      enemy.moveRange - ((enemy.slowTurns ?? 0) > 0 ? 1 : 0)
+      enemy.moveRange + roadMarchBonus - ((enemy.slowTurns ?? 0) > 0 ? 1 : 0)
     );
     if (steps >= enemyEffectiveMove) continue;
 
