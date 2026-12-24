@@ -251,7 +251,6 @@ async function boot(): Promise<void> {
   const btnPauseCodex = $('btn-pause-codex') as HTMLButtonElement;
   const btnPauseRestart = $('btn-pause-restart') as HTMLButtonElement;
   const btnPauseMenuHome = $('btn-pause-menu-home') as HTMLButtonElement;
-  const btnFogToggle = document.getElementById('btn-fog-toggle') as HTMLButtonElement | null;
   const btnQuickBattle = $('btn-quick-battle') as HTMLButtonElement;
   const btnEndlessStart = $('btn-endless-start') as HTMLButtonElement;
   const btnOpenSkirmish = $('btn-open-skirmish') as HTMLButtonElement;
@@ -587,11 +586,6 @@ async function boot(): Promise<void> {
     for (const [wc, btn] of waveButtons.entries()) {
       btn.classList.toggle('selected', wc === snap.waveCount);
     }
-    if (btnFogToggle) {
-      btnFogToggle.textContent = snap.fogOfWar ? 'ON' : 'OFF';
-      btnFogToggle.classList.toggle('active', snap.fogOfWar);
-      btnFogToggle.setAttribute('aria-pressed', snap.fogOfWar ? 'true' : 'false');
-    }
   }
 
   if (typeof ResizeObserver !== 'undefined') {
@@ -860,7 +854,7 @@ async function boot(): Promise<void> {
   }
 
   function renderBonusCardModal(snap: HudSnapshot): void {
-    if (!snap.pendingBonusCards || snap.pendingBonusCards.length === 0 || snap.screen !== 'playing') {
+    if (snap.pendingPromotion || !snap.pendingBonusCards || snap.pendingBonusCards.length === 0 || snap.screen !== 'playing') {
       if (lastBonusCardSig !== 'hidden') {
         lastBonusCardSig = 'hidden';
         bonusCardOverlay.classList.add('hud-hidden');
@@ -1986,12 +1980,6 @@ async function boot(): Promise<void> {
 
   btnSabotage.addEventListener('click', () => {
     battleScene.sabotageAdjacentBridge();
-  });
-
-  btnFogToggle?.addEventListener('click', () => {
-    gameAudio.unlockAudio();
-    gameAudio.playSfx('select', 0.8);
-    battleScene.setBattleSetup({ fogOfWar: !battleScene.fogOfWar });
   });
 
   // Android Hardware Back-Button Handler: close any open modal before exiting!

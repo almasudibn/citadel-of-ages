@@ -362,8 +362,9 @@ export class BattleScene extends Phaser.Scene {
   public dayPhase: DayPhase = 'day';
   public showGrid = true;
   public dangerZoneEnabled = false;
-  public batterySaver = false;
-  public unitAnimationsEnabled = true;
+  public batterySaver = typeof window !== 'undefined' && window.localStorage?.getItem('citadel_battery_saver_v1') === '1';
+  public unitAnimationsEnabled =
+    typeof window === 'undefined' || window.localStorage?.getItem('citadel_unit_anims_v1') !== '0';
   private busyWatchdogSec = 0;
   private combatLog: string[] = [];
   private dayNightOverlay!: Phaser.GameObjects.Rectangle;
@@ -1386,6 +1387,7 @@ export class BattleScene extends Phaser.Scene {
       : 'citadel';
     if (this.citadelSprite.texture.key !== citKey) {
       this.citadelSprite.setTexture(citKey);
+      this.citadelSprite.setDisplaySize(this.tileSize * 1.15, this.tileSize * 1.15);
     }
   }
 
@@ -1418,12 +1420,22 @@ export class BattleScene extends Phaser.Scene {
 
   public setBatterySaver(val: boolean): void {
     this.batterySaver = val;
+    try {
+      window.localStorage?.setItem('citadel_battery_saver_v1', val ? '1' : '0');
+    } catch {
+      // ignore
+    }
     if (val && this.waterRippleGraphics) this.waterRippleGraphics.clear();
     this.emitHud();
   }
 
   public setUnitAnimationsEnabled(val: boolean): void {
     this.unitAnimationsEnabled = val;
+    try {
+      window.localStorage?.setItem('citadel_unit_anims_v1', val ? '1' : '0');
+    } catch {
+      // ignore
+    }
     for (const u of this.units) {
       if (u.hp <= 0) continue;
       const v = this.unitVisuals.get(u.id);
@@ -1489,7 +1501,7 @@ export class BattleScene extends Phaser.Scene {
   public choosePromotion(unitId: string, path: 'A' | 'B'): boolean {
     if (!this.pendingPromotion || this.pendingPromotion.unitId !== unitId) return false;
     const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
-    const promoCfg = unit ? UNIT_PROMOTIONS[unit.kind] : null;
+    const promoCfg = unit ? (UNIT_PROMOTIONS[unit.kind] ?? UNIT_PROMOTIONS.default) : null;
     if (!unit || !promoCfg) {
       this.pendingPromotion = null;
       this.emitHud();
@@ -1497,8 +1509,17 @@ export class BattleScene extends Phaser.Scene {
     }
     const chosenTitle = path === 'A' ? promoCfg.pathAName : promoCfg.pathBName;
     unit.promotionPath = path;
-    unit.maxHp += 6;
-    unit.hp = Math.min(unit.maxHp, unit.hp + 10);
+    const isDefaultOrCavA =
+      path === 'A' &&
+      (unit.kind === 'cavalry' || !(unit.kind in UNIT_PROMOTIONS));
+    if (isDefaultOrCavA) {
+      unit.armour = Math.min(0.6, unit.armour + 0.15);
+      unit.maxHp += 10;
+      unit.hp = Math.min(unit.maxHp, unit.hp + 10);
+    } else {
+      unit.maxHp += 6;
+      unit.hp = Math.min(unit.maxHp, unit.hp + 10);
+    }
     this.pendingPromotion = null;
     const pos = this.tileToScreen(unit.col, unit.row);
     gameAudio.playSfx('era_fanfare', 0.85);
@@ -1636,6 +1657,7 @@ export class BattleScene extends Phaser.Scene {
     }
       if (this.enemyFortressVisual && this.textures.exists(`citadel_${this.enemyFaction}`)) {
         this.enemyFortressVisual.sprite.setTexture(`citadel_${this.enemyFaction}`);
+        this.enemyFortressVisual.sprite.setDisplaySize(this.tileSize * 1.15, this.tileSize * 1.15);
       }
       this.updateDayNightVisual();
     const s0 = this.hotseatSeats[0];
@@ -2753,6 +2775,7 @@ export class BattleScene extends Phaser.Scene {
     const targetTex = lv >= 3 && this.textures.exists(lv3Key) ? lv3Key : TOWER_BLUEPRINTS[tower.kind].textureKey;
     if (tv.sprite.texture.key !== targetTex && this.textures.exists(targetTex)) {
       tv.sprite.setTexture(targetTex);
+      tv.sprite.setDisplaySize(this.tileSize * 0.94, this.tileSize * 0.94);
     }
   }
 
@@ -6480,12 +6503,37 @@ export class BattleScene extends Phaser.Scene {
     this.playUnitAttackPose(priestess.id, 300);
 
     const aPos = this.tileToScreen(ally.col, ally.row);
-    const healed = Math.min(ally.maxHp - ally.hp, PRIESTESS_HEAL_AMOUNT);
+    const healAmount = PRIESTESS_HEAL_AMOUNT + (priestess.promotionPath === 'A' ? 15 : 0);
+    const healed = Math.min(ally.maxHp - ally.hp, healAmount);
     const cleansed = (ally.burnTurns ?? 0) > 0 || (ally.poisonTurns ?? 0) > 0;
-    ally.hp = Math.min(ally.maxHp, ally.hp + PRIESTESS_HEAL_AMOUNT);
+    ally.hp = Math.min(ally.maxHp, ally.hp + healAmount);
     ally.burnTurns = 0;
     ally.burnDmg = 0;
     ally.poisonTurns = 0;
+    if (priestess.promotionPath === 'B' && ally.atk > 0) {
+      ally.atkBuff = Math.max(ally.atkBuff, Math.max(2, Math.round(ally.atk * 0.15)));
+      ally.atkBuffTurns = Math.max(ally.atkBuffTurns, 1);
+    }
+    // Priestess Veterancy progression: 3 heals -> Veteran ★ & Promotion!
+    priestess.kills = (priestess.kills ?? 0) + 1;
+    if (priestess.kills >= 3 && (priestess.veterancy ?? 0) < 1) {
+      priestess.veterancy = 1;
+      priestess.maxHp = Math.round(priestess.maxHp * 1.1);
+      priestess.hp = priestess.maxHp;
+      const pPos = this.tileToScreen(priestess.col, priestess.row);
+      this.playVfxAnim('fx_level_up', pPos.x, pPos.y - 8, 1.25);
+      this.spawnFloatingText(pPos.x, pPos.y - 34, '★ VETERAN HEALER!', '#fde047', 120);
+      if (!priestess.promotionPath && !this.pendingPromotion && UNIT_PROMOTIONS.priestess) {
+        const pc = UNIT_PROMOTIONS.priestess;
+        this.pendingPromotion = {
+          unitId: priestess.id,
+          unitName: priestess.name,
+          unitKind: 'priestess',
+          pathA: { id: 'A', title: pc.pathAName, desc: pc.pathADesc },
+          pathB: { id: 'B', title: pc.pathBName, desc: pc.pathBDesc },
+        };
+      }
+    }
 
     gameAudio.playSfx('heal');
     this.playVfxAnim('fx_heal', aPos.x, aPos.y - 6, 1.3);
@@ -6773,6 +6821,10 @@ export class BattleScene extends Phaser.Scene {
     const toPos = this.tileToScreen(target.col, target.row);
     const isRanged =
       attacker.kind === 'archer' ||
+      attacker.kind === 'crossbowman' ||
+      attacker.kind === 'camel_archer' ||
+      attacker.kind === 'alchemist' ||
+      attacker.kind === 'storm_mage' ||
       attacker.kind === 'sorceress' ||
       attacker.kind === 'mobile_catapult' ||
       attacker.kind === 'sky_guardian';
@@ -6828,7 +6880,8 @@ export class BattleScene extends Phaser.Scene {
           this.resolveUnitDamage(attacker, target.id);
           if (attacker.kind === 'mobile_catapult') {
             this.spawnSplashRing(toPos.x, toPos.y, true);
-            const splashRaw = Math.max(1, Math.round(getEffectiveAttackPower(attacker, this.units, this.weather) * 0.5));
+            const splashMult = attacker.promotionPath === 'B' ? 0.7 : 0.5;
+            const splashRaw = Math.max(1, Math.round(getEffectiveAttackPower(attacker, this.units, this.weather) * splashMult));
             for (const adj of this.units) {
               if (
                 adj.hp > 0 &&
@@ -6837,6 +6890,11 @@ export class BattleScene extends Phaser.Scene {
                 manhattan({ col: adj.col, row: adj.row }, { col: target.col, row: target.row }) === 1
               ) {
                 this.applyDamageToUnit(adj, splashRaw, true, false, false, true, attacker);
+                if (attacker.promotionPath === 'B' && adj.hp > 0) {
+                  adj.burnTurns = 2;
+                  adj.burnDmg = 6;
+                  this.addScorchedTile(adj.col, adj.row, 2);
+                }
               }
             }
           }
@@ -6863,26 +6921,33 @@ export class BattleScene extends Phaser.Scene {
 
     if (isRanged) {
       gameAudio.playSfx(
-        attacker.kind === 'mobile_catapult'
+        attacker.kind === 'mobile_catapult' || attacker.kind === 'alchemist'
           ? 'catapult_explosion'
-          : attacker.kind === 'sorceress'
-            ? 'buff'
-            : 'arrow_shot'
+          : attacker.kind === 'storm_mage'
+            ? 'lightning'
+            : attacker.kind === 'sorceress'
+              ? 'buff'
+              : 'arrow_shot'
       );
       if (attacker.kind === 'mobile_catapult') {
         this.launchProjectile(fromPos.x, fromPos.y - 8, toPos.x, toPos.y - 4, 'boulder', finishImpact);
-      } else if (attacker.kind === 'sorceress') {
-        const orb = this.add.circle(fromPos.x, fromPos.y - 8, 6, 0xc084fc, 1).setStrokeStyle(2, 0xf5d0fe, 1);
+      } else if (attacker.kind === 'crossbowman') {
+        this.launchProjectile(fromPos.x, fromPos.y - 6, toPos.x, toPos.y - 4, 'bolt', finishImpact);
+      } else if (attacker.kind === 'sorceress' || attacker.kind === 'alchemist' || attacker.kind === 'storm_mage') {
+        const orbColor = attacker.kind === 'alchemist' ? 0xf97316 : attacker.kind === 'storm_mage' ? 0x38bdf8 : 0xc084fc;
+        const orb = this.add.circle(fromPos.x, fromPos.y - 8, 6, orbColor, 1).setStrokeStyle(2, 0xffffff, 1);
         this.fxLayer.add(orb);
         this.tweens.add({
           targets: orb,
           x: toPos.x,
           y: toPos.y - 4,
-          duration: 210,
+          duration: 190,
           ease: 'Cubic.easeInOut',
           onComplete: () => {
-            orb.destroy();
-            this.spawnSlashEffect(toPos.x, toPos.y, 0xc084fc);
+            if (orb.active) orb.destroy();
+            if (attacker.kind === 'alchemist') this.playVfxAnim('fx_fireball', toPos.x, toPos.y - 6, 1.3);
+            else if (attacker.kind === 'storm_mage') this.playVfxAnim('fx_lightning', toPos.x, toPos.y - 10, 1.35);
+            else this.spawnSlashEffect(toPos.x, toPos.y, 0xc084fc);
             finishImpact();
           },
         });
@@ -7039,7 +7104,7 @@ export class BattleScene extends Phaser.Scene {
       this.playVfxAnim('fx_level_up', pos.x, pos.y - 8, 1.25);
       this.spawnBurst(pos.x, pos.y, 0xfacc15, 16);
       this.spawnFloatingText(pos.x, pos.y - 36, '★ VETERAN! (+10% & PROMOTION)', '#fde047', 160);
-      const promoCfg = UNIT_PROMOTIONS[killer.kind];
+      const promoCfg = UNIT_PROMOTIONS[killer.kind] ?? UNIT_PROMOTIONS.default;
       if (promoCfg && !killer.promotionPath && !this.pendingPromotion) {
         this.pendingPromotion = {
           unitId: killer.id,
@@ -7157,22 +7222,24 @@ export class BattleScene extends Phaser.Scene {
       this.spawnFloatingText(pos.x, pos.y - 26, '🔥 SOLAR BURN!', '#fb923c', 120);
     }
 
-    // Fire Arrows passive: Archers inflict Burn (8 DMG/turn for 2 turns)
+    // Fire Arrows card OR Archer Path B (Blazing Volley): Archers inflict Burn!
     if (
       defender.hp > 0 &&
       attacker.kind === 'archer' &&
-      this.activeBonusCards.includes('fire_arrows')
+      (this.activeBonusCards.includes('fire_arrows') || attacker.promotionPath === 'B')
     ) {
       defender.burnTurns = FIRE_ARROWS_BURN_TURNS;
-      defender.burnDmg = FIRE_ARROWS_BURN_DMG;
+      defender.burnDmg = attacker.promotionPath === 'B' && !this.activeBonusCards.includes('fire_arrows') ? 6 : FIRE_ARROWS_BURN_DMG;
       this.refreshUnitVisual(defender);
       const pos = this.tileToScreen(defender.col, defender.row);
       this.spawnFloatingText(pos.x, pos.y - 28, '🔥 BURNING!', '#fb923c', 120);
     }
 
     const isFlanked = attacker.faction === 'player' && isFlankedByPlayer(defender, this.units);
-    const isCharge = attacker.kind === 'cavalry' && (attacker.movedTilesThisTurn ?? 0) >= 2;
-    const isAntiAir = Boolean(defender.isFlying) && (attacker.kind === 'archer' || attacker.kind === 'sorceress');
+    const isCharge = (attacker.kind === 'cavalry' || attacker.kind === 'war_chariot') && (attacker.movedTilesThisTurn ?? 0) >= 2;
+    const isAntiAir =
+      Boolean(defender.isFlying) &&
+      (attacker.kind === 'archer' || attacker.kind === 'sorceress' || attacker.kind === 'storm_mage' || attacker.kind === 'sky_guardian');
     if (isFlanked || isCharge || isAntiAir) {
       const dPos = this.tileToScreen(defender.col, defender.row);
       const tag = isAntiAir ? 'ANTI-AIR +40%!' : isCharge ? 'CHARGE +35%!' : 'FLANK +25%!';

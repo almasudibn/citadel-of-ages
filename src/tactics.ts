@@ -184,11 +184,17 @@ export function getHardCounterTag(attacker: UnitData, target?: UnitData): { mult
   if ((attacker.kind === 'hoplite' || attacker.kind === 'royal_bodyguard') && isCavTarget) {
     return { mult: attacker.promotionPath === 'B' ? 1.4 : 1.3, tag: 'CTR' };
   }
+  if (attacker.kind === 'hoplite' && attacker.promotionPath === 'B' && target.isBoss) {
+    return { mult: 1.2, tag: 'BOSS' };
+  }
   if (attacker.kind === 'camel_archer' && (isCavTarget || target.kind === 'war_elephant')) {
     return { mult: 1.4, tag: 'CTR' };
   }
   if ((attacker.kind === 'assassin' || attacker.kind === 'cavalry' || attacker.kind === 'war_chariot' || attacker.kind === 'beastmaster') && isSupportTarget) {
     return { mult: 1.4, tag: 'HUNT' };
+  }
+  if (attacker.kind === 'sky_guardian' && attacker.promotionPath === 'B' && (isSiegeTarget || isSupportTarget)) {
+    return { mult: 1.35, tag: 'DIVE' };
   }
   if ((attacker.kind === 'sky_guardian' || attacker.kind === 'berserker') && isSiegeTarget) {
     return { mult: 1.3, tag: 'SIEGE' };
@@ -365,6 +371,12 @@ export function computeDamage(
     if (defender.inPhalanx) {
       extraDefMult *= 1 - PHALANX_DEF_BONUS; // +35% Defence (Shield Wall / Phalanx stance)
       reducedByPhalanx = true;
+    }
+    if (defender.kind === 'hoplite' && defender.promotionPath === 'A') {
+      extraDefMult *= 0.85; // Iron Wall promotion: +15% DEF
+    }
+    if (defender.kind === 'sky_guardian' && defender.promotionPath === 'A' && attacker.attackRange > 1) {
+      extraDefMult *= 0.8; // Wind Guard promotion: +20% DEF vs Ranged & Anti-Air
     }
     if (playerFaction === 'nusantara') {
       const defTerrain = getTerrainAt(defender.col, defender.row);

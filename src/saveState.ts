@@ -165,10 +165,19 @@ function sanitizeUnit(raw: unknown): UnitData | null {
         ? Math.max(0, Math.floor(u.rallyBuffTurns))
         : 0,
     isFlying: u.isFlying ? true : undefined,
+    inPhalanx: u.inPhalanx ? true : undefined,
+    slowTurns:
+      typeof u.slowTurns === 'number' && Number.isFinite(u.slowTurns) ? Math.max(0, Math.floor(u.slowTurns)) : 0,
+    armourBreakTurns:
+      typeof u.armourBreakTurns === 'number' && Number.isFinite(u.armourBreakTurns)
+        ? Math.max(0, Math.floor(u.armourBreakTurns))
+        : 0,
     promotionPath: u.promotionPath === 'A' || u.promotionPath === 'B' ? u.promotionPath : undefined,
     heroicTitle: typeof u.heroicTitle === 'string' && u.heroicTitle ? u.heroicTitle : undefined,
     poisonTurns:
       typeof u.poisonTurns === 'number' && Number.isFinite(u.poisonTurns) ? Math.max(0, Math.floor(u.poisonTurns)) : 0,
+    seatIndex: typeof u.seatIndex === 'number' && Number.isFinite(u.seatIndex) ? Math.floor(u.seatIndex) : undefined,
+    team: u.team === 1 || u.team === 2 || u.team === 3 ? u.team : undefined,
   };
 }
 
