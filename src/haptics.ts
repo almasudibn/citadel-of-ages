@@ -16,8 +16,35 @@ function vibrateFallback(ms: number | number[]): void {
   }
 }
 
+const HAPTICS_KEY = 'citadel_of_ages_haptics_v1';
+let hapticsEnabledState = (() => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const v = window.localStorage.getItem(HAPTICS_KEY);
+      if (v === '0' || v === 'false') return false;
+    }
+  } catch {
+    // Ignore
+  }
+  return true;
+})();
+
 export const gameHaptics = {
+  isEnabled(): boolean {
+    return hapticsEnabledState;
+  },
+  setEnabled(val: boolean): void {
+    hapticsEnabledState = val;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(HAPTICS_KEY, val ? '1' : '0');
+      }
+    } catch {
+      // Ignore
+    }
+  },
   light(): void {
+    if (!hapticsEnabledState) return;
     if (isNativeCapacitor()) {
       void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
     } else {
@@ -25,6 +52,7 @@ export const gameHaptics = {
     }
   },
   medium(): void {
+    if (!hapticsEnabledState) return;
     if (isNativeCapacitor()) {
       void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => {});
     } else {
@@ -32,6 +60,7 @@ export const gameHaptics = {
     }
   },
   heavy(): void {
+    if (!hapticsEnabledState) return;
     if (isNativeCapacitor()) {
       void Haptics.impact({ style: ImpactStyle.Heavy }).catch(() => {});
     } else {
@@ -39,6 +68,7 @@ export const gameHaptics = {
     }
   },
   success(): void {
+    if (!hapticsEnabledState) return;
     if (isNativeCapacitor()) {
       void Haptics.notification({ type: NotificationType.Success }).catch(() => {});
     } else {
@@ -46,6 +76,7 @@ export const gameHaptics = {
     }
   },
   warning(): void {
+    if (!hapticsEnabledState) return;
     if (isNativeCapacitor()) {
       void Haptics.notification({ type: NotificationType.Warning }).catch(() => {});
     } else {

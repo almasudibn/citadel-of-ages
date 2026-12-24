@@ -25,16 +25,19 @@ import {
   getFactionUnitName,
   getFactionUnitTextureKey,
   isEraAtLeast,
+  saveCustomMap,
 } from './mapData';
 import {
   AchievementId,
   BattleSetupConfig,
   BonusCardId,
   CommanderCalloutPayload,
+  CustomMapConfig,
   DifficultyId,
   EnemyFactionId,
   EraDoctrine,
   GameMode,
+  HotseatSeatConfig,
   HudSnapshot,
   MapId,
   MetaUpgradeId,
@@ -344,6 +347,70 @@ async function boot(): Promise<void> {
     factionButtons.set(fid, btn);
   }
 
+  function drawRichMapCanvas(ctx: CanvasRenderingContext2D, mapId: MapId, W: number, H: number): void {
+    const m = MAPS[mapId];
+    const N = m.size ?? m.rawMap.length;
+    const cw = W / N;
+    const ch = H / N;
+    const grassA =
+      m.biome === 'desert' ? '#c9a25e' : m.biome === 'highland' ? '#6e8170' : m.biome === 'volcanic' ? '#3d2f2d' : '#4e733b';
+    const grassB =
+      m.biome === 'desert' ? '#be944f' : m.biome === 'highland' ? '#637666' : m.biome === 'volcanic' ? '#342725' : '#466934';
+    const forestColor =
+      m.biome === 'desert' ? '#2c7a4b' : m.biome === 'volcanic' ? '#5c382c' : '#254a1f';
+    for (let r = 0; r < N; r++) {
+      const line = m.rawMap[r] ?? '';
+      for (let c = 0; c < N; c++) {
+        const chCode = line[c] ?? 'G';
+        const x = c * cw;
+        const y = r * ch;
+        if (chCode === 'W') {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#1d4ed8' : '#2563eb';
+          ctx.fillRect(x, y, Math.ceil(cw), Math.ceil(ch));
+          ctx.fillStyle = 'rgba(147, 197, 253, 0.45)';
+          ctx.fillRect(x + cw * 0.2, y + ch * 0.35, Math.max(1, cw * 0.6), Math.max(1, ch * 0.16));
+        } else if (chCode === 'B') {
+          ctx.fillStyle = '#92400e';
+          ctx.fillRect(x, y, Math.ceil(cw), Math.ceil(ch));
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(x + cw * 0.12, y + ch * 0.15, Math.max(1, cw * 0.76), Math.max(1, ch * 0.7));
+        } else if (chCode === 'R') {
+          ctx.fillStyle = (r + c) % 2 === 0 ? '#b39c7d' : '#a68f70';
+          ctx.fillRect(x, y, Math.ceil(cw), Math.ceil(ch));
+        } else if (chCode === 'H') {
+          ctx.fillStyle = grassA;
+          ctx.fillRect(x, y, Math.ceil(cw), Math.ceil(ch));
+          ctx.fillStyle = '#877f77';
+          ctx.fillRect(x + cw * 0.1, y + ch * 0.15, Math.max(2, cw * 0.8), Math.max(2, ch * 0.7));
+          ctx.fillStyle = '#a8a29e';
+          ctx.fillRect(x + cw * 0.24, y + ch * 0.22, Math.max(1, cw * 0.5), Math.max(1, ch * 0.3));
+        } else if (chCode === 'F') {
+          ctx.fillStyle = grassB;
+          ctx.fillRect(x, y, Math.ceil(cw), Math.ceil(ch));
+          ctx.fillStyle = forestColor;
+          ctx.beginPath();
+          ctx.arc(x + cw * 0.5, y + ch * 0.5, Math.max(1.5, cw * 0.42), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = (r + c) % 2 === 0 ? grassA : grassB;
+          ctx.fillRect(x, y, Math.ceil(cw), Math.ceil(ch));
+        }
+      }
+    }
+    for (const cp of m.capturePoints) {
+      ctx.fillStyle = cp.resourceKind === 'wood' ? '#84cc16' : '#facc15';
+      ctx.fillRect(cp.col * cw, cp.row * ch, Math.max(3, cw), Math.max(3, ch));
+      ctx.strokeStyle = '#1c120d';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(cp.col * cw, cp.row * ch, Math.max(3, cw), Math.max(3, ch));
+    }
+    const cit = m.citadelPos ?? { col: Math.floor(N / 2), row: N - 1 };
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cit.col * cw - 1, cit.row * ch - 1, Math.max(5, cw + 2), Math.max(5, ch + 2));
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(cit.col * cw + 1, cit.row * ch - 2, Math.max(2, cw * 0.5), Math.max(2, ch * 0.5));
+  }
+
   const mapButtons = new Map<MapId, HTMLButtonElement>();
   for (const mid of MAP_ORDER) {
     const m = MAPS[mid];
@@ -354,10 +421,20 @@ async function boot(): Promise<void> {
     btn.setAttribute('role', 'radio');
     btn.style.setProperty('--biome-accent', m.biomeAccentHex);
     btn.innerHTML = `
-      <span class="map-name">${m.name}</span>
-      <span class="map-biome">${m.biomeLabel}</span>
-      <span class="map-sub">${m.shortDesc}</span>
+      <div class="map-card-top">
+        <canvas class="map-thumb" width="44" height="44"></canvas>
+        <div style="display:flex; flex-direction:column; text-align:left; min-width:0;">
+          <span class="map-name">${m.name}</span>
+          <span class="map-biome">${m.biomeLabel}</span>
+          <span class="map-sub">${m.shortDesc}</span>
+        </div>
+      </div>
     `;
+    const thumb = btn.querySelector('.map-thumb') as HTMLCanvasElement | null;
+    const tCtx = thumb?.getContext('2d');
+    if (thumb && tCtx) {
+      drawRichMapCanvas(tCtx, mid, thumb.width, thumb.height);
+    }
     btn.addEventListener('click', () => {
       gameAudio.unlockAudio();
       gameAudio.playSfx('select', 0.8);
@@ -440,42 +517,7 @@ async function boot(): Promise<void> {
 
   function renderHomeMapPreview(mapId: MapId): void {
     if (!homeMapCtx) return;
-    const m = MAPS[mapId];
-    const N = m.size ?? m.rawMap.length;
-    const W = homeMapPreview.width;
-    const H = homeMapPreview.height;
-    const cw = W / N;
-    const ch = H / N;
-    const grassColor =
-      m.biome === 'desert' ? '#c29b58' : m.biome === 'highland' ? '#6b7d6e' : m.biome === 'volcanic' ? '#3a2d2b' : '#4a6b38';
-    const forestColor =
-      m.biome === 'desert' ? '#2f7d4d' : m.biome === 'volcanic' ? '#57362b' : '#264720';
-    for (let r = 0; r < N; r++) {
-      const line = m.rawMap[r] ?? '';
-      for (let c = 0; c < N; c++) {
-        const chCode = line[c] ?? '.';
-        homeMapCtx.fillStyle =
-          chCode === 'W'
-            ? '#2563eb'
-            : chCode === 'B'
-              ? '#b45309'
-              : chCode === 'R'
-                ? '#a89274'
-                : chCode === 'F'
-                  ? forestColor
-                  : chCode === 'H'
-                    ? '#78716c'
-                    : grassColor;
-        homeMapCtx.fillRect(c * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
-      }
-    }
-    for (const cp of m.capturePoints) {
-      homeMapCtx.fillStyle = cp.resourceKind === 'wood' ? '#84cc16' : '#facc15';
-      homeMapCtx.fillRect(cp.col * cw, cp.row * ch, Math.max(3, cw), Math.max(3, ch));
-    }
-    const cit = m.citadelPos ?? { col: Math.floor(N / 2), row: N - 1 };
-    homeMapCtx.fillStyle = '#ffffff';
-    homeMapCtx.fillRect(cit.col * cw - 1, cit.row * ch - 1, Math.max(5, cw + 2), Math.max(5, ch + 2));
+    drawRichMapCanvas(homeMapCtx, mapId, homeMapPreview.width, homeMapPreview.height);
   }
 
   function syncSetupSelectionUI(snap: HudSnapshot): void {
@@ -583,6 +625,15 @@ async function boot(): Promise<void> {
   }
 
   function showCommanderCallout(payload: CommanderCalloutPayload): void {
+    const portraitEl = document.getElementById('callout-portrait') as HTMLImageElement | null;
+    const speakerEl = document.getElementById('callout-speaker');
+    const fac = PLAYER_FACTIONS[battleScene.playerFaction];
+    if (portraitEl && fac) {
+      portraitEl.src = `assets/sprites/${fac.commanderTextureKey}.png`;
+    }
+    if (speakerEl && fac) {
+      speakerEl.textContent = fac.commanderName.toUpperCase();
+    }
     calloutText.textContent = payload.text;
     commanderCallout.classList.remove('tone-era', 'tone-boss', 'tone-capture');
     if (payload.tone === 'era') commanderCallout.classList.add('tone-era');
@@ -1178,8 +1229,9 @@ async function boot(): Promise<void> {
           snap.playerFaction === 'nusantara' && kind === 'war_elephant' ? 'classical' : bp.minEra;
         const effectiveCost =
           snap.playerFaction === 'nusantara' && kind === 'war_elephant' ? 85 : bp.cost;
+        const effectiveWood = bp.woodCost ?? 0;
         const unlocked = isEraAtLeast(snap.era, effectiveMinEra);
-        const canAfford = snap.gold >= effectiveCost;
+        const canAfford = snap.gold >= effectiveCost && snap.wood >= effectiveWood;
         const persiaBoost =
           snap.playerFaction === 'persia' && (kind === 'archer' || kind === 'cavalry');
         const desc = persiaBoost
@@ -1192,7 +1244,7 @@ async function boot(): Promise<void> {
         btn.disabled = !unlocked || !canAfford || !snap.hasRecruitSpace || popFull;
 
         const costHtml = unlocked
-          ? `<span class="cost-gold">${effectiveCost} GOLD</span>`
+          ? `<span class="cost-gold">${effectiveCost}G</span>${effectiveWood > 0 ? `<span class="cost-wood">${effectiveWood}W</span>` : ''}`
           : `<span class="cost-lock">${ERA_CONFIG[effectiveMinEra].label}</span>`;
         const unitLabel = getFactionUnitName(kind, snap.playerFaction);
         const texKey = getFactionUnitTextureKey(kind, snap.playerFaction);
@@ -1468,11 +1520,72 @@ async function boot(): Promise<void> {
       btnAdvanceEra.disabled = true;
     }
 
+    // Field Outpost contextual button
+    const btnOutpost = document.getElementById('btn-outpost') as HTMLButtonElement | null;
+    if (btnOutpost) {
+      btnOutpost.classList.toggle('hud-hidden', !snap.showOutpostBtn);
+      if (snap.showOutpostBtn) {
+        btnOutpost.textContent = `🏕 OUTPOST (${snap.outpostWoodCost}W)`;
+        btnOutpost.disabled = !snap.canAffordOutpost;
+      }
+    }
+
+    // Sync Settings & Pause toggles
+    const syncToggle = (id: string, on: boolean) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = on ? 'ON' : 'OFF';
+      el.classList.toggle('active', on);
+    };
+    syncToggle('btn-set-music', snap.musicEnabled);
+    syncToggle('btn-set-sfx', snap.sfxEnabled);
+    syncToggle('btn-set-fog', snap.fogOfWar);
+    syncToggle('btn-set-daynight', snap.dayNightEnabled);
+    syncToggle('btn-set-haptics', snap.hapticsEnabled);
+    syncToggle('btn-set-grid', snap.showGrid);
+    syncToggle('btn-pause-haptics', snap.hapticsEnabled);
+    syncToggle('btn-pause-grid', snap.showGrid);
+    syncToggle('btn-pause-daynight', snap.dayNightEnabled);
+
+    // Branching Unit Promotion Modal
+    const promoOverlay = document.getElementById('promotion-overlay');
+    const promoTitle = document.getElementById('promo-title');
+    const promoOptions = document.getElementById('promo-options');
+    if (promoOverlay && promoTitle && promoOptions) {
+      if (snap.pendingPromotion && snap.screen === 'playing') {
+        const pp = snap.pendingPromotion;
+        if (promoOverlay.dataset.unitId !== pp.unitId) {
+          promoOverlay.dataset.unitId = pp.unitId;
+          promoTitle.textContent = `★ ${pp.unitName.toUpperCase()} PROMOTION`;
+          promoOptions.innerHTML = '';
+          for (const opt of [pp.pathA, pp.pathB]) {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'doctrine-option';
+            card.innerHTML = `
+              <span class="doctrine-tag">PATH ${opt.id}</span>
+              <span class="doctrine-name">${opt.title}</span>
+              <span class="doctrine-desc">${opt.desc}</span>
+            `;
+            card.addEventListener('click', () => {
+              battleScene.choosePromotion(pp.unitId, opt.id);
+            });
+            promoOptions.appendChild(card);
+          }
+        }
+        promoOverlay.classList.remove('hud-hidden');
+      } else {
+        promoOverlay.dataset.unitId = '';
+        promoOverlay.classList.add('hud-hidden');
+      }
+    }
+
     // Thumb-Zone Bottom Bar buttons
     const modalOpen =
       snap.pendingDoctrineEra !== null ||
       snap.pendingBonusCards !== null ||
-      snap.pendingRuinDiscovery !== null;
+      snap.pendingRuinDiscovery !== null ||
+      snap.pendingPromotion !== null;
     const canAct = snap.phase === 'player' && !modalOpen;
     btnUndo.disabled = !snap.canUndo;
     btnNextUnit.disabled = !canAct || snap.idleUnitCount === 0;
@@ -1481,6 +1594,11 @@ async function boot(): Promise<void> {
     btnSpeed.classList.toggle('speed-2x', snap.enemySpeed === 2);
     btnSpeed.setAttribute('aria-pressed', snap.enemySpeed === 2 ? 'true' : 'false');
     btnEndTurn.disabled = !canAct;
+    lastIdleUnitCount = snap.idleUnitCount;
+    if (snap.idleUnitCount === 0 || !canAct) {
+      endTurnArmedUntil = 0;
+      btnEndTurn.textContent = 'END TURN';
+    }
 
     renderContextMenu(snap);
     renderDoctrineModal(snap);
@@ -1663,28 +1781,22 @@ async function boot(): Promise<void> {
     codexContent.innerHTML = '';
 
     if (codexTab === 'units') {
-      const order: PlayerUnitKind[] = [
-        'commander',
-        'hoplite',
-        'archer',
-        'priestess',
-        'sapper',
-        'sorceress',
-        'skeleton',
-        'cavalry',
-        'war_elephant',
-        'mobile_catapult',
-        'sky_guardian',
-      ];
+      const order: PlayerUnitKind[] = ['commander', ...RECRUITABLE_UNIT_ORDER, 'skeleton'];
       for (const k of order) {
         const bp = PLAYER_UNIT_BLUEPRINTS[k];
+        const costTag =
+          bp.cost > 0
+            ? `(${bp.cost}G${bp.woodCost ? ` ${bp.woodCost}W` : ''})`
+            : '(Special)';
         const row = document.createElement('div');
         row.className = 'codex-item';
         row.innerHTML = `
           <img class="codex-icon" src="${bp.iconPath}" alt="${bp.name}">
           <div>
-            <div class="codex-title">${bp.name} ${bp.cost > 0 ? `(${bp.cost}G)` : '(Special)'}</div>
+            <div class="codex-title">${bp.name} ${costTag}</div>
             <div class="codex-desc">${bp.shortDesc} • MOV ${bp.moveRange} • RNG ${bp.attackRange}</div>
+            ${bp.lore ? `<div class="codex-lore">"${bp.lore}"</div>` : ''}
+            ${bp.counterHint ? `<div class="codex-counter">${bp.counterHint}</div>` : ''}
           </div>
         `;
         codexContent.appendChild(row);
@@ -2042,8 +2154,226 @@ async function boot(): Promise<void> {
     battleScene.toggleEnemySpeed();
   });
 
+  let lastIdleUnitCount = 0;
+  let endTurnArmedUntil = 0;
+  let endTurnResetTimer: number | null = null;
+
   btnEndTurn.addEventListener('click', () => {
+    const now = Date.now();
+    if (lastIdleUnitCount > 0 && now > endTurnArmedUntil) {
+      endTurnArmedUntil = now + 2200;
+      btnEndTurn.textContent = `CONFIRM (${lastIdleUnitCount})?`;
+      gameAudio.playSfx('select', 0.85);
+      if (endTurnResetTimer !== null) window.clearTimeout(endTurnResetTimer);
+      endTurnResetTimer = window.setTimeout(() => {
+        endTurnArmedUntil = 0;
+        btnEndTurn.textContent = 'END TURN';
+      }, 2250);
+      return;
+    }
+    endTurnArmedUntil = 0;
+    btnEndTurn.textContent = 'END TURN';
     battleScene.endPlayerTurn();
+  });
+
+  // Field Outpost button
+  document.getElementById('btn-outpost')?.addEventListener('click', () => {
+    battleScene.buildFieldOutpost();
+  });
+
+  // Settings Modal & Pause Toggles
+  const settingsOverlay = document.getElementById('settings-overlay');
+  document.getElementById('btn-open-settings')?.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    settingsOverlay?.classList.remove('hud-hidden');
+    battleScene.refreshHud();
+  });
+  document.getElementById('btn-settings-close')?.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    settingsOverlay?.classList.add('hud-hidden');
+  });
+  document.getElementById('btn-set-music')?.addEventListener('click', () => {
+    gameAudio.toggleMusic();
+    battleScene.refreshHud();
+  });
+  document.getElementById('btn-set-sfx')?.addEventListener('click', () => {
+    gameAudio.toggleSfx();
+    battleScene.refreshHud();
+  });
+  document.getElementById('btn-set-fog')?.addEventListener('click', () => {
+    battleScene.setBattleSetup({ fogOfWar: !battleScene.fogOfWar });
+  });
+  const toggleDayNight = () => battleScene.setDayNightEnabled(!battleScene.dayNightEnabled);
+  const toggleGrid = () => battleScene.setShowGrid(!battleScene.showGrid);
+  const toggleHaptics = () => battleScene.setHapticsEnabled(!battleScene.getHudSnapshot().hapticsEnabled);
+  document.getElementById('btn-set-daynight')?.addEventListener('click', toggleDayNight);
+  document.getElementById('btn-pause-daynight')?.addEventListener('click', toggleDayNight);
+  document.getElementById('btn-set-grid')?.addEventListener('click', toggleGrid);
+  document.getElementById('btn-pause-grid')?.addEventListener('click', toggleGrid);
+  document.getElementById('btn-set-haptics')?.addEventListener('click', toggleHaptics);
+  document.getElementById('btn-pause-haptics')?.addEventListener('click', toggleHaptics);
+
+  // 6-Player Local Hotseat Lobby
+  const hotseatOverlay = document.getElementById('hotseat-overlay');
+  const hotseatListEl = document.getElementById('hotseat-seat-list');
+  const hotseatConfig: HotseatSeatConfig[] = [
+    { seatIndex: 0, faction: 'rome', control: 'human', team: 1 },
+    { seatIndex: 1, faction: 'greece', control: 'human', team: 2 },
+    { seatIndex: 2, faction: 'persia', control: 'ai', team: 2 },
+    { seatIndex: 3, faction: 'egypt', control: 'off', team: 1 },
+    { seatIndex: 4, faction: 'nusantara', control: 'off', team: 3 },
+    { seatIndex: 5, faction: 'rome', control: 'off', team: 3 },
+  ];
+  const renderHotseatRows = () => {
+    if (!hotseatListEl) return;
+    hotseatListEl.innerHTML = '';
+    hotseatConfig.forEach((seat, idx) => {
+      const row = document.createElement('div');
+      row.className = 'hotseat-row';
+      const facName = PLAYER_FACTIONS[seat.faction].name;
+      row.innerHTML = `
+        <span style="color:#fde047;">P${idx + 1}: ${facName}</span>
+        <button type="button" class="fog-toggle-btn ${seat.control !== 'off' ? 'active' : ''}" data-act="ctrl">${seat.control.toUpperCase()}</button>
+        <button type="button" class="fog-toggle-btn" data-act="team">TEAM ${seat.team}</button>
+      `;
+      row.querySelector('[data-act="ctrl"]')?.addEventListener('click', () => {
+        seat.control = seat.control === 'human' ? 'ai' : seat.control === 'ai' ? 'off' : 'human';
+        renderHotseatRows();
+      });
+      row.querySelector('[data-act="team"]')?.addEventListener('click', () => {
+        seat.team = seat.team === 1 ? 2 : seat.team === 2 ? 3 : 1;
+        renderHotseatRows();
+      });
+      hotseatListEl.appendChild(row);
+    });
+  };
+  document.getElementById('btn-open-hotseat')?.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    renderHotseatRows();
+    hotseatOverlay?.classList.remove('hud-hidden');
+  });
+  document.getElementById('btn-hotseat-close')?.addEventListener('click', () => {
+    hotseatOverlay?.classList.add('hud-hidden');
+  });
+  document.getElementById('btn-hotseat-start')?.addEventListener('click', () => {
+    hotseatOverlay?.classList.add('hud-hidden');
+    battleScene.startHotseatGame(hotseatConfig);
+  });
+
+  // Custom Map & Rules Studio
+  const studioOverlay = document.getElementById('map-studio-overlay');
+  const studioCanvas = document.getElementById('studio-canvas') as HTMLCanvasElement | null;
+  const studioCtx = studioCanvas?.getContext('2d') ?? null;
+  const studioSizeEl = document.getElementById('studio-size') as HTMLSelectElement | null;
+  const studioNameEl = document.getElementById('studio-map-name') as HTMLInputElement | null;
+  const studioGoldEl = document.getElementById('studio-gold') as HTMLInputElement | null;
+  const studioWoodEl = document.getElementById('studio-wood') as HTMLInputElement | null;
+  const studioWavesEl = document.getElementById('studio-waves') as HTMLInputElement | null;
+  let studioBrush = 'G';
+  let studioSize = 10;
+  let studioGrid: string[][] = [];
+  const initStudioGrid = (n: number) => {
+    studioSize = n;
+    studioGrid = Array.from({ length: n }, (_, r) =>
+      Array.from({ length: n }, (_, c) => (c === Math.floor(n / 2) ? 'R' : r === Math.floor(n / 2) ? 'W' : 'G'))
+    );
+    studioGrid[Math.floor(n / 2)][Math.floor(n / 2)] = 'B';
+    drawStudioCanvas();
+  };
+  const drawStudioCanvas = () => {
+    if (!studioCanvas || !studioCtx) return;
+    const cw = studioCanvas.width / studioSize;
+    const ch = studioCanvas.height / studioSize;
+    for (let r = 0; r < studioSize; r++) {
+      for (let c = 0; c < studioSize; c++) {
+        const chCode = studioGrid[r]?.[c] ?? 'G';
+        studioCtx.fillStyle =
+          chCode === 'W'
+            ? '#2563eb'
+            : chCode === 'B'
+              ? '#d97706'
+              : chCode === 'R'
+                ? '#a89274'
+                : chCode === 'F'
+                  ? '#254a1f'
+                  : chCode === 'H'
+                    ? '#78716c'
+                    : '#4e733b';
+        studioCtx.fillRect(c * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+        studioCtx.strokeStyle = 'rgba(0,0,0,0.22)';
+        studioCtx.strokeRect(c * cw, r * ch, cw, ch);
+      }
+    }
+    studioCtx.fillStyle = '#ffffff';
+    studioCtx.fillRect(Math.floor(studioSize / 2) * cw + 2, (studioSize - 1) * ch + 2, cw - 4, ch - 4);
+  };
+  const paintStudioAt = (e: PointerEvent) => {
+    if (!studioCanvas) return;
+    const rect = studioCanvas.getBoundingClientRect();
+    const col = Math.floor(((e.clientX - rect.left) / rect.width) * studioSize);
+    const row = Math.floor(((e.clientY - rect.top) / rect.height) * studioSize);
+    if (row >= 0 && row < studioSize && col >= 0 && col < studioSize) {
+      studioGrid[row][col] = studioBrush;
+      drawStudioCanvas();
+    }
+  };
+  let studioDrawing = false;
+  studioCanvas?.addEventListener('pointerdown', (e) => {
+    studioDrawing = true;
+    paintStudioAt(e);
+  });
+  studioCanvas?.addEventListener('pointermove', (e) => {
+    if (studioDrawing) paintStudioAt(e);
+  });
+  window.addEventListener('pointerup', () => {
+    studioDrawing = false;
+  });
+  document.querySelectorAll('#studio-brushes .studio-brush-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      studioBrush = (btn as HTMLElement).dataset.brush ?? 'G';
+      document.querySelectorAll('#studio-brushes .studio-brush-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
+  studioSizeEl?.addEventListener('change', () => {
+    initStudioGrid(Number(studioSizeEl.value) || 10);
+  });
+  const buildStudioConfig = (): CustomMapConfig => ({
+    id: `custom_${Date.now()}`,
+    name: studioNameEl?.value.trim() || 'Custom Arena',
+    size: studioSize,
+    biome: 'grassland',
+    rawMap: studioGrid.map((r) => r.join('')),
+    rules: {
+      startingGold: Math.max(40, Number(studioGoldEl?.value) || 120),
+      startingWood: Math.max(20, Number(studioWoodEl?.value) || 80),
+      maxWaves: Math.max(3, Math.min(20, Number(studioWavesEl?.value) || 8)),
+      enemyHpMult: 1,
+      enemyAtkMult: 1,
+    },
+    createdAt: Date.now(),
+  });
+  document.getElementById('btn-open-studio')?.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    if (studioGrid.length === 0) initStudioGrid(10);
+    studioOverlay?.classList.remove('hud-hidden');
+  });
+  document.getElementById('btn-studio-close')?.addEventListener('click', () => {
+    studioOverlay?.classList.add('hud-hidden');
+  });
+  document.getElementById('btn-studio-save')?.addEventListener('click', () => {
+    saveCustomMap(buildStudioConfig());
+    gameAudio.playSfx('gold_pickup', 0.9);
+    showBanner('CUSTOM MAP SAVED!', 'era');
+  });
+  document.getElementById('btn-studio-play')?.addEventListener('click', () => {
+    const cfg = buildStudioConfig();
+    saveCustomMap(cfg);
+    studioOverlay?.classList.add('hud-hidden');
+    battleScene.startCustomMapGame(cfg);
   });
 
   ctxClose.addEventListener('click', () => {

@@ -165,6 +165,10 @@ function sanitizeUnit(raw: unknown): UnitData | null {
         ? Math.max(0, Math.floor(u.rallyBuffTurns))
         : 0,
     isFlying: u.isFlying ? true : undefined,
+    promotionPath: u.promotionPath === 'A' || u.promotionPath === 'B' ? u.promotionPath : undefined,
+    heroicTitle: typeof u.heroicTitle === 'string' && u.heroicTitle ? u.heroicTitle : undefined,
+    poisonTurns:
+      typeof u.poisonTurns === 'number' && Number.isFinite(u.poisonTurns) ? Math.max(0, Math.floor(u.poisonTurns)) : 0,
   };
 }
 
@@ -714,6 +718,12 @@ export function formatSaveSummary(save: BattleSaveData | null): string {
   const mapName = save.campaignStage
     ? `Stage ${save.campaignStage}`
     : MAPS[save.mapId]?.name ?? 'River Crossing';
-  const modeTag = save.gameMode === 'conquest' ? 'CONQUEST • ' : '';
+  const modeTag = save.campaignStage
+    ? '[CAMPAIGN] '
+    : save.gameMode === 'conquest'
+      ? '[CONQUEST] '
+      : save.endlessMode
+        ? '[ENDLESS] '
+        : '[BATTLE] ';
   return `${modeTag}${facName} • ${mapName} • ${waveText} • ${ERA_CONFIG[save.era].label}`;
 }

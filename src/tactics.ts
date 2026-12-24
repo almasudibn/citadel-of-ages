@@ -113,10 +113,15 @@ export function getEffectiveAttackRange(unit: UnitData, weather: WeatherType = '
   if (unit.attackRange <= 0) return 0;
   const terrain = getTerrainAt(unit.col, unit.row);
   let range = unit.attackRange + TERRAIN_INFO[terrain].rangeBonus;
+  if (unit.promotionPath === 'A' && (unit.kind === 'archer' || unit.kind === 'mobile_catapult')) {
+    range += 1;
+  }
   if (weather === 'rain' && (unit.kind === 'archer' || unit.kind === 'enemy_archer' || unit.attackRange > 1)) {
     range = Math.max(1, range - 1);
   }
-  return range;
+  // Anti-Overpower Cap: Non-artillery max range is capped at 3
+  const maxCap = unit.kind === 'mobile_catapult' ? 4 : 3;
+  return Math.min(maxCap, range);
 }
 
 export function getTowerEffectiveRange(tower: TowerData, weather: WeatherType = 'clear'): number {
@@ -142,6 +147,47 @@ export function isFlankedByPlayer(target: UnitData, units: UnitData[]): boolean 
   return false;
 }
 
+export function getHardCounterTag(attacker: UnitData, target?: UnitData): { mult: number; tag: string } {
+  if (!target) return { mult: 1, tag: '' };
+  const isCavTarget =
+    target.kind === 'raider_cavalry' ||
+    target.kind === 'cavalry' ||
+    target.kind === 'war_chariot' ||
+    target.kind === 'enemy_scythe_chariot';
+  const isSupportTarget =
+    target.kind === 'enemy_shaman' ||
+    target.kind === 'enemy_archer' ||
+    target.kind === 'enemy_necromancer' ||
+    target.kind === 'enemy_frost_witch' ||
+    target.kind === 'enemy_drummer' ||
+    target.kind === 'enemy_dark_herald' ||
+    target.kind === 'enemy_plague_archer' ||
+    target.kind === 'priestess' ||
+    target.kind === 'archer';
+  const isSiegeTarget =
+    target.kind === 'battering_ram' ||
+    target.kind === 'enemy_siege_tower' ||
+    target.kind === 'enemy_juggernaut' ||
+    target.kind === 'enemy_demolitionist';
+
+  if (target.isFlying && (attacker.kind === 'archer' || attacker.kind === 'sorceress' || attacker.kind === 'sky_guardian' || attacker.kind === 'storm_mage')) {
+    return { mult: 1 + ANTI_AIR_ATK_BONUS, tag: 'AIR' };
+  }
+  if ((attacker.kind === 'hoplite' || attacker.kind === 'royal_bodyguard') && isCavTarget) {
+    return { mult: attacker.promotionPath === 'B' ? 1.4 : 1.3, tag: 'CTR' };
+  }
+  if (attacker.kind === 'camel_archer' && (isCavTarget || target.kind === 'war_elephant')) {
+    return { mult: 1.4, tag: 'CTR' };
+  }
+  if ((attacker.kind === 'assassin' || attacker.kind === 'cavalry' || attacker.kind === 'war_chariot' || attacker.kind === 'beastmaster') && isSupportTarget) {
+    return { mult: 1.4, tag: 'HUNT' };
+  }
+  if ((attacker.kind === 'sky_guardian' || attacker.kind === 'berserker') && isSiegeTarget) {
+    return { mult: 1.3, tag: 'SIEGE' };
+  }
+  return { mult: 1, tag: '' };
+}
+
 export function getEffectiveAttackPower(
   unit: UnitData,
   units?: UnitData[],
@@ -153,8 +199,35 @@ export function getEffectiveAttackPower(
   if (units && isAdjacentToCommander(unit, units)) {
     base = Math.round(base * (1 + COMMANDER_AURA_BONUS));
   }
+  // Banner Bearer secondary aura (+15% ATK to adjacent allies)
+  if (
+    units &&
+    unit.faction === 'player' &&
+    unit.kind !== 'banner_bearer' &&
+    units.some(
+      (b) =>
+        b.hp > 0 &&
+        b.faction === 'player' &&
+        b.kind === 'banner_bearer' &&
+        chebyshev({ col: b.col, row: b.row }, { col: unit.col, row: unit.row }) === 1
+    )
+  ) {
+    base = Math.round(base * 1.15);
+  }
   if ((unit.rallyBuffTurns ?? 0) > 0) {
     base = Math.round(base * (1 + RALLY_CRY_ATK_BONUS));
+  }
+  if (unit.refreshedThisTurn) {
+    base = Math.round(base * 0.75); // Anti-OP Cap: 2nd action from Sumpah Palapa deals 75% ATK
+  }
+  if (unit.kind === 'berserker' && unit.hp < unit.maxHp * 0.5) {
+    base = Math.round(base * 1.4); // Berserker bloodlust below 50% HP
+  }
+  if (unit.kind === 'beastmaster' && target && ((target.slowTurns ?? 0) > 0 || (target.burnTurns ?? 0) > 0 || (target.poisonTurns ?? 0) > 0)) {
+    base = Math.round(base * 1.35);
+  }
+  if (unit.promotionPath === 'B' && unit.kind !== 'hoplite' && unit.kind !== 'archer' && unit.kind !== 'cavalry') {
+    base = Math.round(base * 1.2);
   }
   if (weather === 'rain') {
     const biome = getActiveMap().biome;
@@ -168,17 +241,18 @@ export function getEffectiveAttackPower(
   if (unit.kind === 'archer' && unit.faction === 'player' && !unit.hasMoved) {
     base = Math.round(base * 1.2);
   }
-  // 0 A.D. Cavalry Charge (+35% ATK after moving 2+ tiles this turn)
-  if (unit.kind === 'cavalry' && (unit.movedTilesThisTurn ?? 0) >= 2) {
-    base = Math.round(base * (1 + CAVALRY_CHARGE_BONUS));
+  // 0 A.D. Cavalry Charge (+35% ATK, or +50% with Blitz Charge promotion)
+  if ((unit.kind === 'cavalry' || unit.kind === 'war_chariot') && (unit.movedTilesThisTurn ?? 0) >= 2) {
+    base = Math.round(base * (1 + (unit.promotionPath === 'B' ? 0.5 : CAVALRY_CHARGE_BONUS)));
   }
   // Flanking Bonus (+25% ATK when 2+ allied units surround the target)
   if (target && units && unit.faction === 'player' && isFlankedByPlayer(target, units)) {
     base = Math.round(base * (1 + FLANKING_ATK_BONUS));
   }
-  // Defenders of the Gates Anti-Air (+40% ATK for Archers/Sorceress/Sky Guardians vs flying Sky Raiders)
-  if (target?.isFlying && (unit.kind === 'archer' || unit.kind === 'sorceress' || unit.kind === 'sky_guardian')) {
-    base = Math.round(base * (1 + ANTI_AIR_ATK_BONUS));
+  // Hard-Counter Triangle
+  const hc = getHardCounterTag(unit, target);
+  if (hc.mult > 1) {
+    base = Math.round(base * hc.mult);
   }
   return base;
 }
@@ -217,8 +291,8 @@ export function computeDamageFromPower(
     reducedByArmour = true;
   }
   mult *= extraDefenceMult;
-  // Cap total damage reduction at 70% so stacked Phalanx + Aura + Terrain is tough but never invincible
-  mult = Math.max(0.3, mult);
+  // Anti-Overpower Cap #1: Cap total damage reduction at 60% (min 40% damage always gets through!)
+  mult = Math.max(0.4, mult);
 
   const damage = Math.max(1, Math.round(rawPower * mult));
   return {
@@ -293,8 +367,14 @@ export function computeDamage(
     }
   }
 
-  const effectiveArmour =
-    (defender.armourBreakTurns ?? 0) > 0 ? Math.max(0, defender.armour - 0.15) : defender.armour;
+  let effectiveArmour =
+    (defender.armourBreakTurns ?? 0) > 0 && !(defender.kind === 'hoplite' && defender.promotionPath === 'A')
+      ? Math.max(0, defender.armour - 0.15)
+      : defender.armour;
+  // Crossbowman pierces 50% Armour!
+  if (attacker.kind === 'crossbowman') {
+    effectiveArmour *= 0.5;
+  }
   const res = computeDamageFromPower(
     raw,
     defender.col,

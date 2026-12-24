@@ -19,6 +19,56 @@ export type MapId =
 export type BiomeId = 'grassland' | 'highland' | 'forest' | 'desert' | 'volcanic';
 export type DifficultyId = 'casual' | 'standard' | 'commander';
 
+export type DayPhase = 'day' | 'dusk' | 'night';
+
+export interface HotseatSeatConfig {
+  seatIndex: number;
+  faction: PlayerFactionId;
+  control: 'human' | 'ai' | 'off';
+  team: 1 | 2 | 3;
+}
+
+export interface CustomMapRules {
+  startingGold: number;
+  startingWood: number;
+  maxWaves: number;
+  enemyHpMult: number;
+  enemyAtkMult: number;
+}
+
+export interface CustomMapConfig {
+  id: string;
+  name: string;
+  size: number;
+  biome: BiomeId;
+  rawMap: string[];
+  rules: CustomMapRules;
+  createdAt?: number;
+}
+
+export interface ScorchedTileData {
+  col: number;
+  row: number;
+  turnsLeft: number;
+}
+
+export interface FieldOutpostData {
+  id: string;
+  col: number;
+  row: number;
+  hp: number;
+  maxHp: number;
+  owner?: 'player' | 'enemy';
+}
+
+export interface PendingPromotionInfo {
+  unitId: string;
+  unitName: string;
+  unitKind: PlayerUnitKind;
+  pathA: { id: 'A'; title: string; desc: string };
+  pathB: { id: 'B'; title: string; desc: string };
+}
+
 export interface BattleSetupConfig {
   faction: PlayerFactionId;
   enemyFaction?: EnemyFactionId;
@@ -27,6 +77,7 @@ export interface BattleSetupConfig {
   difficulty: DifficultyId;
   campaignStage?: number | null;
   fogOfWar?: boolean;
+  dayNightEnabled?: boolean;
   waveCount?: 6 | 10 | 15;
 }
 
@@ -104,6 +155,17 @@ export type PlayerUnitKind =
   | 'war_elephant'
   | 'mobile_catapult'
   | 'sky_guardian'
+  | 'assassin'
+  | 'crossbowman'
+  | 'banner_bearer'
+  | 'berserker'
+  | 'alchemist'
+  | 'royal_bodyguard'
+  | 'storm_mage'
+  | 'war_chariot'
+  | 'camel_archer'
+  | 'beastmaster'
+  | 'master_engineer'
   | 'commander';
 export type EnemyUnitKind =
   | 'raider'
@@ -114,7 +176,21 @@ export type EnemyUnitKind =
   | 'enemy_shaman'
   | 'battering_ram'
   | 'raider_warlord'
-  | 'siege_warlord';
+  | 'siege_warlord'
+  | 'enemy_necromancer'
+  | 'enemy_assassin'
+  | 'enemy_pyromancer'
+  | 'enemy_juggernaut'
+  | 'enemy_drummer'
+  | 'enemy_demolitionist'
+  | 'enemy_wyvern'
+  | 'enemy_colossus'
+  | 'enemy_siege_tower'
+  | 'enemy_frost_witch'
+  | 'enemy_plague_archer'
+  | 'enemy_scythe_chariot'
+  | 'enemy_dark_herald'
+  | 'enemy_tunnel_sapper';
 export type UnitKind = PlayerUnitKind | EnemyUnitKind;
 
 export type BonusCardId =
@@ -172,12 +248,18 @@ export interface UnitData {
   veterancy?: 0 | 1 | 2;
   burnTurns?: number;
   burnDmg?: number;
+  poisonTurns?: number;
   slowTurns?: number;
   armourBreakTurns?: number;
   rallyBuffTurns?: number;
   isFlying?: boolean;
   inPhalanx?: boolean;
   movedTilesThisTurn?: number;
+  promotionPath?: 'A' | 'B';
+  heroicTitle?: string;
+  refreshedThisTurn?: boolean;
+  seatIndex?: number;
+  team?: 1 | 2 | 3;
 }
 
 export type TowerTargetPriority = 'closest' | 'lowest_hp' | 'boss_siege';
@@ -518,6 +600,17 @@ export interface HudSnapshot {
   popCap: number;
   towerCount: number;
   towerCap: number;
+  dayNightEnabled: boolean;
+  dayPhase: DayPhase;
+  showGrid: boolean;
+  hapticsEnabled: boolean;
+  pendingPromotion: PendingPromotionInfo | null;
+  showOutpostBtn: boolean;
+  canAffordOutpost: boolean;
+  outpostWoodCost: number;
+  hotseatMode: boolean;
+  hotseatSeats: HotseatSeatConfig[];
+  activeHotseatSeatIdx: number;
   ownedCapturePoints: number;
   totalCapturePoints: number;
   canUndo: boolean;

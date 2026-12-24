@@ -128,6 +128,83 @@ export const BARRACKS_MAX_HP = 90;
 export const SABOTAGE_WOOD_COST = 15;
 export const SABOTAGE_TURNS = 3;
 export const TOMBSTONE_TURNS = 2;
+export const OUTPOST_WOOD_COST = 20;
+export const MAX_SKELETONS = 4;
+export const PASSIVE_REGEN_CAP = 15;
+
+export interface PromotionChoiceConfig {
+  pathAName: string;
+  pathADesc: string;
+  pathBName: string;
+  pathBDesc: string;
+}
+
+export const UNIT_PROMOTIONS: Record<string, PromotionChoiceConfig> = {
+  hoplite: {
+    pathAName: '🛡 IRON WALL',
+    pathADesc: '+15% DEF & Immune to Armour Break',
+    pathBName: '⚔ CAVALRY BANE',
+    pathBDesc: '+40% vs Cavalry/Chariot & +20% vs Boss',
+  },
+  archer: {
+    pathAName: '🎯 EAGLE EYE',
+    pathADesc: '+1 Attack Range (max 3)',
+    pathBName: '🔥 BLAZING VOLLEY',
+    pathBDesc: 'Attacks inflict Burn (6 DMG/2T)',
+  },
+  priestess: {
+    pathAName: '✨ HIGH SANCTUARY',
+    pathADesc: '+15 extra Heal HP',
+    pathBName: '☀ BATTLE HYMN',
+    pathBDesc: 'Healed allies gain +15% ATK (1T)',
+  },
+  cavalry: {
+    pathAName: '🐴 HEAVY BARDING',
+    pathADesc: '+15% Armour & +10 Max HP',
+    pathBName: '⚡ BLITZ CHARGE',
+    pathBDesc: 'Charge bonus rises to +50% ATK',
+  },
+  mobile_catapult: {
+    pathAName: '🏰 SIEGE BATTERY',
+    pathADesc: '+1 Attack Range (RNG 4)',
+    pathBName: '🔥 GREEK FIRE POT',
+    pathBDesc: 'Splash AoE +20% & inflicts Burn',
+  },
+  sky_guardian: {
+    pathAName: '🌪 WIND GUARD',
+    pathADesc: '+20% DEF vs Ranged & Anti-Air',
+    pathBName: '🦅 DIVE TALONS',
+    pathBDesc: '+35% ATK vs Siege & Support',
+  },
+  default: {
+    pathAName: '🛡 IRON RESOLVE',
+    pathADesc: '+15% Armour & +10 Max HP',
+    pathBName: '⚔ WARLORD EDGE',
+    pathBDesc: '+20% Attack Power',
+  },
+};
+
+export function getHeroicTitle(kind: string, kills: number): string {
+  if (kills >= 8) return 'Immortal Legend';
+  const titles: Record<string, string> = {
+    hoplite: 'Shield of the Empire',
+    archer: 'Hawk-Eye Sovereign',
+    cavalry: 'Thunder Lancer',
+    war_elephant: 'Earthshaker',
+    mobile_catapult: 'Wall-Breaker',
+    sky_guardian: 'Lord of the Skies',
+    assassin: 'Phantom Executioner',
+    crossbowman: 'Iron Piercer',
+    berserker: 'Wrath Incarnate',
+    alchemist: 'Inferno Alchemist',
+    royal_bodyguard: 'Oathkeeper',
+    storm_mage: 'Tempest Caller',
+    war_chariot: 'Scourge of Plains',
+    camel_archer: 'Dune Striker',
+    beastmaster: 'Alpha Hunter',
+  };
+  return titles[kind] ?? 'Battle Legend';
+}
 
 export let CITADEL_POS: TileCoord = { col: 4, row: 9 };
 
@@ -1386,11 +1463,14 @@ export interface PlayerUnitBlueprint {
   attackRange: number;
   armour?: number;
   cost: number;
+  woodCost?: number;
   minEra: EraId;
   recruitable: boolean;
   textureKey: string;
   iconPath: string;
   shortDesc: string;
+  lore?: string;
+  counterHint?: string;
 }
 
 export const RECRUITABLE_UNIT_ORDER: PlayerUnitKind[] = [
@@ -1399,9 +1479,20 @@ export const RECRUITABLE_UNIT_ORDER: PlayerUnitKind[] = [
   'priestess',
   'sapper',
   'sorceress',
+  'assassin',
+  'crossbowman',
+  'banner_bearer',
+  'berserker',
+  'alchemist',
   'cavalry',
-  'war_elephant',
   'mobile_catapult',
+  'royal_bodyguard',
+  'camel_archer',
+  'beastmaster',
+  'master_engineer',
+  'war_chariot',
+  'storm_mage',
+  'war_elephant',
   'sky_guardian',
 ];
 
@@ -1441,12 +1532,15 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     atk: 11,
     moveRange: 2,
     attackRange: 2,
-    cost: 50,
+    cost: 40,
+    woodCost: 10,
     minEra: 'bronze',
     recruitable: true,
     textureKey: 'archer',
     iconPath: 'assets/sprites/archer.png',
-    shortDesc: 'HP 26 • ATK 11 • RNG 2',
+    shortDesc: 'HP 26 • ATK 11 • Aimed +20%',
+    lore: 'Trained bowmen who dominate high ground and intercept flying raiders with deadly accuracy.',
+    counterHint: 'Counters: Flying (+40%) • Weak to: Cavalry & Assassin',
   },
   priestess: {
     kind: 'priestess',
@@ -1460,7 +1554,9 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     recruitable: true,
     textureKey: 'priestess',
     iconPath: 'assets/sprites/priestess.png',
-    shortDesc: 'HP 28 • Heal +25 & Cleanse',
+    shortDesc: 'HP 28 • Heal RNG 2 & Cleanse',
+    lore: 'Sacred healers who mend wounds from safety and purify Poison & Burn.',
+    counterHint: 'Counters: Poison & Burn • Weak to: Assassin & Cavalry',
   },
   sapper: {
     kind: 'sapper',
@@ -1469,12 +1565,15 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     atk: 11,
     moveRange: 2,
     attackRange: 1,
-    cost: 50,
+    cost: 35,
+    woodCost: 15,
     minEra: 'bronze',
     recruitable: true,
     textureKey: 'sapper',
     iconPath: 'assets/sprites/sapper.png',
-    shortDesc: 'HP 34 • ATK 11 • Spike Trap',
+    shortDesc: 'HP 34 • Trap, Outpost & Sabotage',
+    lore: 'Field engineers who rig road traps, sabotage bridges, and build forward Outposts.',
+    counterHint: 'Counters: Chariots & Roads • Weak to: Archers',
   },
   cavalry: {
     kind: 'cavalry',
@@ -1541,12 +1640,15 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     moveRange: 2,
     attackRange: 3,
     armour: 0.1,
-    cost: 90,
+    cost: 65,
+    woodCost: 35,
     minEra: 'classical',
     recruitable: true,
     textureKey: 'mobile_catapult',
     iconPath: 'assets/sprites/mobile_catapult.png',
-    shortDesc: 'HP 46 • RNG 3 • Splash AoE (Move OR Fire)',
+    shortDesc: 'HP 46 • RNG 3 • Splash & Armour Break',
+    lore: 'Mobile torsion artillery & Majapahit Cetbang cannons that shatter enemy armor and fortresses.',
+    counterHint: 'Counters: Juggernaut, Fortress & Crowds • Weak to: Flying & Cavalry',
   },
   sky_guardian: {
     kind: 'sky_guardian',
@@ -1562,6 +1664,193 @@ export const PLAYER_UNIT_BLUEPRINTS: Record<PlayerUnitKind, PlayerUnitBlueprint>
     textureKey: 'sky_guardian',
     iconPath: 'assets/sprites/sky_guardian.png',
     shortDesc: 'HP 44 • Flying • MOV 4 • Anti-Air',
+    lore: 'Mythic winged champions who soar over rivers to strike siege lines and intercept sky raiders.',
+    counterHint: 'Counters: Flying & Siege (+30%) • Weak to: Archers & Ballistas',
+  },
+  assassin: {
+    kind: 'assassin',
+    name: 'Scout Assassin',
+    maxHp: 30,
+    atk: 17,
+    moveRange: 4,
+    attackRange: 1,
+    cost: 60,
+    minEra: 'bronze',
+    recruitable: true,
+    textureKey: 'assassin',
+    iconPath: 'assets/sprites/assassin.png',
+    shortDesc: 'MOV 4 • Hunter +40% vs Support',
+    lore: 'Silent infiltrators trained to slip behind enemy lines and eliminate Shamans & Witches.',
+    counterHint: 'Counters: Shaman, Witch, Drummer (+40%) • Weak to: Hoplite & Juggernaut',
+  },
+  crossbowman: {
+    kind: 'crossbowman',
+    name: 'Crossbowman',
+    maxHp: 30,
+    atk: 14,
+    moveRange: 2,
+    attackRange: 2,
+    cost: 50,
+    woodCost: 15,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'crossbowman',
+    iconPath: 'assets/sprites/crossbowman.png',
+    shortDesc: 'RNG 2 • Pierces 50% Armour',
+    lore: 'Heavy marksmen armed with steel-prod crossbows built to punch through plate armor.',
+    counterHint: 'Counters: Juggernaut, Boss & Armoured • Weak to: Cavalry',
+  },
+  banner_bearer: {
+    kind: 'banner_bearer',
+    name: 'Banner Bearer',
+    maxHp: 38,
+    atk: 9,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0.1,
+    cost: 45,
+    woodCost: 10,
+    minEra: 'bronze',
+    recruitable: true,
+    textureKey: 'banner_bearer',
+    iconPath: 'assets/sprites/banner_bearer.png',
+    shortDesc: 'Aura +15% ATK/DEF to Adj. Allies',
+    lore: 'Standard-bearers whose war banners steel nearby soldiers to hold secondary fronts.',
+    counterHint: 'Role: Secondary Front Aura • Weak to: Assassins',
+  },
+  berserker: {
+    kind: 'berserker',
+    name: 'Berserker',
+    maxHp: 46,
+    atk: 16,
+    moveRange: 2,
+    attackRange: 1,
+    cost: 65,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'berserker',
+    iconPath: 'assets/sprites/berserker.png',
+    shortDesc: '+40% ATK below 50% HP • Anti-Fort',
+    lore: 'Fearless heavy macemen who grow deadlier as their wounds mount.',
+    counterHint: 'Counters: Fortresses & Siege (+30%) • Weak to: Ranged Kiting',
+  },
+  alchemist: {
+    kind: 'alchemist',
+    name: 'Fire Alchemist',
+    maxHp: 28,
+    atk: 13,
+    moveRange: 2,
+    attackRange: 2,
+    cost: 70,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'alchemist',
+    iconPath: 'assets/sprites/alchemist.png',
+    shortDesc: 'RNG 2 • Splash Burn & Scorched Tile',
+    lore: 'Scholars of Greek fire who ignite chokepoints and melt dense formations.',
+    counterHint: 'Counters: Infantry Clusters & Bridges • Weak to: Cavalry',
+  },
+  royal_bodyguard: {
+    kind: 'royal_bodyguard',
+    name: 'Royal Bodyguard',
+    maxHp: 56,
+    atk: 14,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0.25,
+    cost: 75,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'royal_bodyguard',
+    iconPath: 'assets/sprites/royal_bodyguard.png',
+    shortDesc: 'Heavy Tank • Armour 25% • Guard',
+    lore: 'Oathbound palace guardians who shield Commanders and Priestesses from ambush.',
+    counterHint: 'Counters: Cavalry & Assassins (+30%) • Weak to: Crossbowman & Catapult',
+  },
+  storm_mage: {
+    kind: 'storm_mage',
+    name: 'Storm Mage',
+    maxHp: 30,
+    atk: 15,
+    moveRange: 2,
+    attackRange: 2,
+    cost: 85,
+    minEra: 'iron',
+    recruitable: true,
+    textureKey: 'storm_mage',
+    iconPath: 'assets/sprites/storm_mage.png',
+    shortDesc: 'RNG 2 • Lightning & Anti-Air +40%',
+    lore: 'Tempest wielders who call lightning bolts from the sky and shatter aerial assaults.',
+    counterHint: 'Counters: Wyvern & Sky Raider (+40%) • Weak to: Assassin',
+  },
+  war_chariot: {
+    kind: 'war_chariot',
+    name: 'War Chariot',
+    maxHp: 44,
+    atk: 17,
+    moveRange: 4,
+    attackRange: 1,
+    armour: 0.1,
+    cost: 65,
+    woodCost: 25,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'war_chariot',
+    iconPath: 'assets/sprites/war_chariot.png',
+    shortDesc: 'MOV 4 • Trample Splash & Charge',
+    lore: 'Bronze-wheeled chariots built to cleave through open plains and crush skirmishers.',
+    counterHint: 'Counters: Archers & Raiders (+40%) • Weak to: Hoplite & Spike Traps',
+  },
+  camel_archer: {
+    kind: 'camel_archer',
+    name: 'Camel Archer',
+    maxHp: 38,
+    atk: 14,
+    moveRange: 3,
+    attackRange: 2,
+    cost: 60,
+    woodCost: 15,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'camel_archer',
+    iconPath: 'assets/sprites/camel_archer.png',
+    shortDesc: 'MOV 3 • RNG 2 • Anti-Cavalry +40%',
+    lore: 'Mobile desert skirmishers who panic enemy warhorses and counter fast cavalry waves.',
+    counterHint: 'Counters: Cavalry, Chariot & Elephant (+40%) • Weak to: Crossbowman',
+  },
+  beastmaster: {
+    kind: 'beastmaster',
+    name: 'Beastmaster',
+    maxHp: 42,
+    atk: 16,
+    moveRange: 4,
+    attackRange: 1,
+    cost: 75,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'beastmaster',
+    iconPath: 'assets/sprites/beastmaster.png',
+    shortDesc: 'MOV 4 • Wide Scout • +35% vs Slow/Burn',
+    lore: 'Wilderness trackers paired with armored war-tigers that hunt down wounded foes.',
+    counterHint: 'Counters: Slowed/Burning Foes & Support • Weak to: Juggernaut',
+  },
+  master_engineer: {
+    kind: 'master_engineer',
+    name: 'Master Engineer',
+    maxHp: 38,
+    atk: 12,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0.1,
+    cost: 45,
+    woodCost: 20,
+    minEra: 'classical',
+    recruitable: true,
+    textureKey: 'master_engineer',
+    iconPath: 'assets/sprites/master_engineer.png',
+    shortDesc: 'Outpost, Repair +40 & Tower Boost',
+    lore: 'Master siegewrights who erect Field Outposts and supercharge adjacent towers.',
+    counterHint: 'Role: Fortification & Outpost Builder • Weak to: Flankers',
   },
 };
 
@@ -1748,20 +2037,25 @@ export function getWaveSpecs(
 
     // Boss every 5 waves (Wave 15, 20, 25, ...)
     if (waveNum % 5 === 0) {
-      const bossKind: EnemyUnitKind = waveNum % 10 === 0 ? 'siege_warlord' : 'raider_warlord';
+      const bossKind: EnemyUnitKind =
+        waveNum % 15 === 0
+          ? 'enemy_colossus'
+          : waveNum % 10 === 0
+            ? 'siege_warlord'
+            : 'enemy_wyvern';
       specs.push({
         kind: bossKind,
         hpBonus: extra * 16,
         atkBonus: Math.floor(extra * 0.7),
       });
-      specs.push({ kind: 'enemy_shaman', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: 'enemy_necromancer', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
       const ramEscort = Math.min(2, 1 + Math.floor(extra / 5));
       for (let i = 0; i < ramEscort; i++) {
-        specs.push({ kind: 'battering_ram', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+        specs.push({ kind: i === 0 ? 'enemy_siege_tower' : 'battering_ram', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
       }
-      specs.push({ kind: 'raider_cavalry', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
-      specs.push({ kind: 'enemy_archer', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
-      specs.push({ kind: 'armoured_swordsman', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: 'enemy_scythe_chariot', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: 'enemy_pyromancer', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: 'enemy_juggernaut', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
       return specs;
     }
 
@@ -1773,46 +2067,45 @@ export function getWaveSpecs(
     const swordCount = Math.max(1, totalCount - ramCount - shamanCount - cavCount - archerCount);
 
     for (let i = 0; i < ramCount; i++) {
-      specs.push({ kind: 'battering_ram', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: i % 2 === 0 ? 'battering_ram' : 'enemy_siege_tower', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
     }
     for (let i = 0; i < swordCount; i++) {
-      specs.push({ kind: 'armoured_swordsman', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: i === 0 ? 'enemy_juggernaut' : 'armoured_swordsman', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
     }
     for (let i = 0; i < cavCount; i++) {
-      specs.push({ kind: 'raider_cavalry', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: i === 0 ? 'enemy_scythe_chariot' : 'enemy_assassin', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
     }
     for (let i = 0; i < archerCount; i++) {
-      specs.push({ kind: 'enemy_archer', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: i === 0 ? 'enemy_plague_archer' : 'enemy_frost_witch', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
     }
     for (let i = 0; i < shamanCount; i++) {
-      specs.push({ kind: 'enemy_shaman', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
+      specs.push({ kind: extra % 2 === 0 ? 'enemy_drummer' : 'enemy_shaman', hpBonus: endlessHpBonus, atkBonus: endlessAtkBonus });
     }
     return specs;
   }
 
-  // Wave 5 Mini-Boss: Raider Warlord + escort + Sky Raider
+  // Wave 5 Mini-Boss: Raider Warlord + Dread Wyvern + escort
   if (waveNum === 5) {
     specs.push({ kind: 'raider_warlord', hpBonus: 0, atkBonus: 0 });
-    specs.push({ kind: 'sky_raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_wyvern', hpBonus: 0, atkBonus: 0 });
     specs.push({ kind: 'armoured_swordsman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'raider_cavalry', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'enemy_archer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_drummer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_plague_archer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     return specs;
   }
 
-  // Wave 10 Final Boss: Siege Warlord + elite escort + Sky Raiders
+  // Wave 10 Final Boss: Siege Colossus + Necromancer + elite escort
   if (waveNum === 10) {
-    specs.push({ kind: 'siege_warlord', hpBonus: 0, atkBonus: 0 });
-    specs.push({ kind: 'sky_raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'battering_ram', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'armoured_swordsman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'raider_cavalry', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'enemy_archer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
-    specs.push({ kind: 'enemy_shaman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_colossus', hpBonus: 0, atkBonus: 0 });
+    specs.push({ kind: 'enemy_wyvern', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_siege_tower', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_juggernaut', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_pyromancer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    specs.push({ kind: 'enemy_necromancer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
     return specs;
   }
 
-  // Standard waves (1..9) tailored by Enemy Faction identity!
+  // Standard waves (1..9) tailored by Enemy Faction identity + tactical specialists!
   const ramCount = waveNum >= 9 ? 2 : waveNum >= 7 ? 1 : enemyFaction === 'nusantara' && waveNum >= 6 ? 1 : 0;
   const shamanCount = waveNum >= 6 ? 1 : enemyFaction === 'egypt' && waveNum >= 4 ? 1 : 0;
   const skyCount =
@@ -1839,22 +2132,40 @@ export function getWaveSpecs(
     specs.push({ kind: 'sky_raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   for (let i = 0; i < ramCount; i++) {
-    specs.push({ kind: 'battering_ram', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    const siegeKind: EnemyUnitKind = waveNum >= 9 && i === 0 ? 'enemy_siege_tower' : 'battering_ram';
+    specs.push({ kind: siegeKind, hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   for (let i = 0; i < swordsmanCount; i++) {
-    specs.push({ kind: 'armoured_swordsman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    const heavyKind: EnemyUnitKind = waveNum >= 7 && i === 0 ? 'enemy_juggernaut' : 'armoured_swordsman';
+    specs.push({ kind: heavyKind, hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   for (let i = 0; i < cavCount; i++) {
-    specs.push({ kind: 'raider_cavalry', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    const fastKind: EnemyUnitKind =
+      waveNum >= 8 && i === 0
+        ? 'enemy_scythe_chariot'
+        : waveNum >= 6 && i === 0
+          ? 'enemy_assassin'
+          : 'raider_cavalry';
+    specs.push({ kind: fastKind, hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   for (let i = 0; i < raiderCount; i++) {
     specs.push({ kind: 'raider', hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   for (let i = 0; i < archerCount; i++) {
-    specs.push({ kind: 'enemy_archer', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    const rngKind: EnemyUnitKind =
+      waveNum >= 7 && i === 0
+        ? 'enemy_pyromancer'
+        : waveNum === 6 && i === 0
+          ? 'enemy_frost_witch'
+          : waveNum >= 4 && i === 0
+            ? 'enemy_plague_archer'
+            : 'enemy_archer';
+    specs.push({ kind: rngKind, hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   for (let i = 0; i < shamanCount; i++) {
-    specs.push({ kind: 'enemy_shaman', hpBonus: baseHpScale, atkBonus: baseAtkScale });
+    const supKind: EnemyUnitKind =
+      waveNum >= 9 ? 'enemy_necromancer' : waveNum === 6 ? 'enemy_drummer' : 'enemy_shaman';
+    specs.push({ kind: supKind, hpBonus: baseHpScale, atkBonus: baseAtkScale });
   }
   return specs;
 }
@@ -2042,4 +2353,260 @@ export const ENEMY_BASE_STATS: Record<
     isBoss: true,
     textureKey: 'siege_warlord',
   },
+  enemy_necromancer: {
+    name: 'Dark Necromancer',
+    maxHp: 34,
+    atk: 12,
+    moveRange: 2,
+    attackRange: 2,
+    armour: 0,
+    citadelDamageMult: 1,
+    goldReward: 32,
+    textureKey: 'enemy_necromancer',
+  },
+  enemy_assassin: {
+    name: 'Shadow Assassin',
+    maxHp: 26,
+    atk: 16,
+    moveRange: 4,
+    attackRange: 1,
+    armour: 0,
+    citadelDamageMult: 1,
+    goldReward: 26,
+    textureKey: 'enemy_assassin',
+  },
+  enemy_pyromancer: {
+    name: 'Fire Pyromancer',
+    maxHp: 28,
+    atk: 13,
+    moveRange: 2,
+    attackRange: 2,
+    armour: 0,
+    citadelDamageMult: 1.2,
+    goldReward: 28,
+    textureKey: 'enemy_pyromancer',
+  },
+  enemy_juggernaut: {
+    name: 'Iron Juggernaut',
+    maxHp: 62,
+    atk: 14,
+    moveRange: 1,
+    attackRange: 1,
+    armour: 0.4,
+    citadelDamageMult: 1.3,
+    goldReward: 34,
+    textureKey: 'enemy_juggernaut',
+  },
+  enemy_drummer: {
+    name: 'War Drummer',
+    maxHp: 32,
+    atk: 8,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0,
+    citadelDamageMult: 1,
+    goldReward: 30,
+    textureKey: 'enemy_drummer',
+  },
+  enemy_demolitionist: {
+    name: 'Demolitionist',
+    maxHp: 34,
+    atk: 18,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0,
+    citadelDamageMult: 2.4,
+    goldReward: 28,
+    textureKey: 'enemy_demolitionist',
+  },
+  enemy_wyvern: {
+    name: 'Dread Wyvern',
+    maxHp: 95,
+    atk: 19,
+    moveRange: 3,
+    attackRange: 2,
+    armour: 0.15,
+    citadelDamageMult: 1.5,
+    goldReward: 75,
+    isBoss: true,
+    isFlying: true,
+    textureKey: 'enemy_wyvern',
+  },
+  enemy_colossus: {
+    name: 'Siege Colossus',
+    maxHp: 220,
+    atk: 26,
+    moveRange: 1,
+    attackRange: 1,
+    armour: 0.35,
+    citadelDamageMult: 2.5,
+    goldReward: 140,
+    isBoss: true,
+    textureKey: 'enemy_colossus',
+  },
+  enemy_siege_tower: {
+    name: 'Siege Tower',
+    maxHp: 78,
+    atk: 12,
+    moveRange: 1,
+    attackRange: 1,
+    armour: 0.25,
+    citadelDamageMult: 2.0,
+    goldReward: 40,
+    textureKey: 'enemy_siege_tower',
+  },
+  enemy_frost_witch: {
+    name: 'Frost Witch',
+    maxHp: 30,
+    atk: 11,
+    moveRange: 2,
+    attackRange: 2,
+    armour: 0,
+    citadelDamageMult: 1,
+    goldReward: 30,
+    textureKey: 'enemy_frost_witch',
+  },
+  enemy_plague_archer: {
+    name: 'Plague Archer',
+    maxHp: 26,
+    atk: 10,
+    moveRange: 2,
+    attackRange: 2,
+    armour: 0,
+    citadelDamageMult: 1,
+    goldReward: 26,
+    textureKey: 'enemy_plague_archer',
+  },
+  enemy_scythe_chariot: {
+    name: 'Scythe Chariot',
+    maxHp: 46,
+    atk: 16,
+    moveRange: 4,
+    attackRange: 1,
+    armour: 0.1,
+    citadelDamageMult: 1.3,
+    goldReward: 34,
+    textureKey: 'enemy_scythe_chariot',
+  },
+  enemy_dark_herald: {
+    name: 'Dark Herald',
+    maxHp: 38,
+    atk: 11,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0.15,
+    citadelDamageMult: 1,
+    goldReward: 32,
+    textureKey: 'enemy_dark_herald',
+  },
+  enemy_tunnel_sapper: {
+    name: 'Tunnel Sapper',
+    maxHp: 32,
+    atk: 13,
+    moveRange: 2,
+    attackRange: 1,
+    armour: 0.1,
+    citadelDamageMult: 1.6,
+    goldReward: 26,
+    textureKey: 'enemy_tunnel_sapper',
+  },
 };
+
+export const CUSTOM_MAPS_STORAGE_KEY = 'citadel_of_ages_custom_maps_v1';
+
+export function loadCustomMaps(): import('./types').CustomMapConfig[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(CUSTOM_MAPS_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+export function saveCustomMap(cfg: import('./types').CustomMapConfig): import('./types').CustomMapConfig[] {
+  const list = loadCustomMaps().filter((m) => m.id !== cfg.id);
+  const next = [cfg, ...list].slice(0, 8);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(CUSTOM_MAPS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function deleteCustomMap(id: string): import('./types').CustomMapConfig[] {
+  const next = loadCustomMaps().filter((m) => m.id !== id);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(CUSTOM_MAPS_STORAGE_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+export function applyCustomMapToEngine(cfg: import('./types').CustomMapConfig): void {
+  const N = cfg.size;
+  GRID_SIZE = N;
+  CITADEL_POS = { col: Math.floor(N / 2), row: N - 1 };
+  const grid = parseRawMap(cfg.rawMap);
+  const mid = Math.floor(N / 2);
+  const customCfg: MapConfig = {
+    id: 'river_crossing',
+    name: cfg.name || 'Custom Map',
+    size: N,
+    citadelPos: CITADEL_POS,
+    biome: cfg.biome,
+    biomeLabel: 'Custom Map',
+    biomeAccentHex: '#f5b041',
+    shortDesc: `${N}×${N} Custom Arena`,
+    rawMap: cfg.rawMap,
+    grid,
+    spawnTiles: [
+      { col: Math.max(1, mid - 2), row: 0 },
+      { col: mid, row: 0 },
+      { col: Math.min(N - 2, mid + 2), row: 0 },
+    ],
+    spawnMarkerTiles: [
+      { col: Math.max(1, mid - 2), row: 0 },
+      { col: mid, row: 0 },
+      { col: Math.min(N - 2, mid + 2), row: 0 },
+    ],
+    previewEnemyTiles: [
+      { col: Math.max(1, mid - 2), row: 0 },
+      { col: mid, row: 0 },
+    ],
+    resourceTiles: [
+      { col: 2, row: N - 2, kind: 'wood', amount: RESOURCE_TILE_BONUS, label: 'Custom Timber' },
+      { col: N - 3, row: N - 2, kind: 'gold', amount: RESOURCE_TILE_BONUS, label: 'Custom Gold' },
+    ],
+    initialBarrels: [
+      { col: 1, row: Math.floor(N / 2), lootType: 'gold', lootAmount: 25 },
+      { col: N - 2, row: Math.floor(N / 2), lootType: 'heal', lootAmount: 20 },
+    ],
+    capturePoints: [
+      { col: 2, row: Math.floor(N / 2), name: 'West Mine', resourceKind: 'gold' },
+      { col: N - 3, row: Math.floor(N / 2), name: 'East Mill', resourceKind: 'wood' },
+    ],
+    ancientRuins: [
+      { col: 1, row: Math.floor(N / 2) + 1 },
+      { col: N - 2, row: Math.floor(N / 2) + 1 },
+    ],
+    enemyCamps: [
+      { col: Math.max(1, mid - 2), row: 1 },
+      { col: Math.min(N - 2, mid + 2), row: 1 },
+    ],
+  };
+  MAPS['river_crossing'] = customCfg;
+  activeMapId = 'river_crossing';
+  GRID_SIZE = N;
+  CITADEL_POS = { ...CITADEL_POS };
+}

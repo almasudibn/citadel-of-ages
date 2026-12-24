@@ -26,7 +26,12 @@ export type SfxKey =
   | 'knockback'
   | 'rally_cry'
   | 'capture'
-  | 'ruin_discover';
+  | 'ruin_discover'
+  | 'cannon'
+  | 'lightning'
+  | 'ice'
+  | 'poison'
+  | 'hooves';
 
 export type BgmMood = 'title' | 'bronze' | 'classical' | 'iron' | 'boss';
 
@@ -758,6 +763,27 @@ export class GameAudio {
         break;
       case 'ruin_discover':
         this.synthRuinDiscover(ctx, out, t, vol);
+        break;
+      case 'cannon':
+        this.playTone(ctx, out, 'sine', 135, 28, t, 0.32, 0.44 * vol, 0.004);
+        this.playNoise(ctx, out, 'lowpass', 880, 140, 1.2, t, 0.34, 0.38 * vol);
+        break;
+      case 'lightning':
+        this.playNoise(ctx, out, 'highpass', 2400, 7200, 1.8, t, 0.18, 0.28 * vol);
+        this.playTone(ctx, out, 'sawtooth', 980, 220, t, 0.16, 0.16 * vol, 0.003);
+        break;
+      case 'ice':
+        this.playTone(ctx, out, 'sine', 1560, 2120, t, 0.12, 0.16 * vol, 0.002);
+        this.playNoise(ctx, out, 'bandpass', 4200, 2800, 3.0, t + 0.02, 0.14, 0.2 * vol);
+        break;
+      case 'poison':
+        this.playNoise(ctx, out, 'bandpass', 1800, 900, 2.5, t, 0.22, 0.18 * vol);
+        this.playTone(ctx, out, 'triangle', 320, 190, t, 0.18, 0.12 * vol, 0.01);
+        break;
+      case 'hooves':
+        this.playTone(ctx, out, 'triangle', 220, 110, t, 0.045, 0.2 * vol, 0.003);
+        this.playTone(ctx, out, 'triangle', 240, 120, t + 0.06, 0.045, 0.18 * vol, 0.003);
+        this.playTone(ctx, out, 'triangle', 210, 105, t + 0.12, 0.045, 0.2 * vol, 0.003);
         break;
     }
   }

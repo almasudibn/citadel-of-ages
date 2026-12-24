@@ -687,6 +687,112 @@
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 6px;
+      max-height: 210px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-right: 4px;
+    }
+
+    .map-card-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      width: 100%;
+    }
+    @media (max-width: 520px) {
+      .map-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      }
+      .map-thumb {
+        width: 34px;
+        height: 34px;
+      }
+    }
+    .map-thumb {
+      width: 42px;
+      height: 42px;
+      border-radius: 4px;
+      border: 1.5px solid var(--panel-border);
+      image-rendering: pixelated;
+      flex-shrink: 0;
+    }
+    .settings-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--panel-border);
+      border-radius: 5px;
+      font-size: 10px;
+      color: var(--text-main);
+    }
+    .hotseat-row {
+      display: grid;
+      grid-template-columns: 1.2fr 0.9fr 0.85fr;
+      gap: 6px;
+      align-items: center;
+      padding: 6px 8px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--panel-border);
+      border-radius: 5px;
+      font-size: 10px;
+    }
+    .studio-brush-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      justify-content: center;
+      margin: 6px 0;
+    }
+    .studio-brush-btn {
+      padding: 5px 8px;
+      border-radius: 4px;
+      border: 1.5px solid var(--panel-border);
+      background: #2b221a;
+      color: var(--text-main);
+      font-family: 'Silkscreen', monospace;
+      font-size: 9px;
+      cursor: pointer;
+    }
+    .studio-brush-btn.active {
+      border-color: var(--gold);
+      background: #4b3921;
+      color: var(--gold);
+    }
+    .studio-rules-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 6px;
+      font-size: 9px;
+    }
+    .studio-rules-grid label {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      color: var(--text-muted);
+    }
+    .studio-rules-grid input, .studio-rules-grid select {
+      background: #1a140f;
+      border: 1px solid var(--panel-border);
+      color: var(--text-main);
+      font-family: 'Silkscreen', monospace;
+      font-size: 10px;
+      padding: 4px 6px;
+      border-radius: 4px;
+    }
+    .codex-lore {
+      font-size: 9px;
+      color: #cbd5e1;
+      font-style: italic;
+      margin-top: 2px;
+    }
+    .codex-counter {
+      font-size: 8.5px;
+      color: #fde047;
+      margin-top: 2px;
     }
 
     .ctx-options.four-cols {
@@ -3025,6 +3131,7 @@
           <div class="info-actions">
             <button id="btn-repair" class="game-btn repair-btn hud-hidden" type="button">REPAIR (15W)</button>
             <button id="btn-trap" class="game-btn trap-btn hud-hidden" type="button">TRAP (15W)</button>
+            <button id="btn-outpost" class="game-btn garrison-btn hud-hidden" type="button">🏕 OUTPOST (20W)</button>
             <button id="btn-sabotage" class="game-btn sabotage-btn hud-hidden" type="button">💣 SABOTAGE</button>
             <button id="btn-phalanx" class="game-btn phalanx-btn hud-hidden" type="button">🛡 PHALANX</button>
             <button id="btn-raise" class="game-btn raise-btn hud-hidden" type="button">💀 RAISE</button>
@@ -3048,9 +3155,9 @@
 
   <!-- Commander Callout Banner (Non-blocking, auto-dismissing in 2.5s) -->
   <div id="commander-callout" aria-live="polite">
-    <img class="callout-portrait" src="assets/sprites/commander.png" alt="Commander">
+    <img class="callout-portrait" id="callout-portrait" src="assets/sprites/cmd_rome.png" alt="Commander">
     <div class="callout-body">
-      <span class="callout-speaker">COMMANDER</span>
+      <span class="callout-speaker" id="callout-speaker">COMMANDER</span>
       <span class="callout-text" id="callout-text">Hold the line!</span>
     </div>
   </div>
@@ -3167,7 +3274,21 @@
               </button>
               <button id="btn-codex" class="meta-nav-btn" type="button" style="background: linear-gradient(180deg, #164e63 0%, #0f3645 100%); border-color: #7dd3fc; color: #f0f9ff;">
                 <span>CODEX ?</span>
-                <span class="meta-nav-sub">GUIDE</span>
+                <span class="meta-nav-sub">LORE</span>
+              </button>
+            </div>
+            <div class="home-nav-grid" style="margin-top: 2px;">
+              <button id="btn-open-hotseat" class="meta-nav-btn" type="button" style="background: linear-gradient(180deg, #4c1d95 0%, #2e1065 100%); border-color: #c4b5fd; color: #f5f3ff;">
+                <span>👥 HOTSEAT</span>
+                <span class="meta-nav-sub">2–6 PLAYERS</span>
+              </button>
+              <button id="btn-open-studio" class="meta-nav-btn" type="button" style="background: linear-gradient(180deg, #065f46 0%, #064e3b 100%); border-color: #6ee7b7; color: #ecfdf5;">
+                <span>🗺 STUDIO</span>
+                <span class="meta-nav-sub">CUSTOM MAP</span>
+              </button>
+              <button id="btn-open-settings" class="meta-nav-btn" type="button" style="background: linear-gradient(180deg, #334155 0%, #1e293b 100%); border-color: #94a3b8; color: #f8fafc;">
+                <span>⚙ SETTINGS</span>
+                <span class="meta-nav-sub">OPTIONS</span>
               </button>
             </div>
           </div>
@@ -3254,11 +3375,111 @@
       <h2 class="overlay-title">BATTLE PAUSED</h2>
       <p class="overlay-subtitle">Progress auto-saves every turn.</p>
       <div class="end-cta-group">
+        <div class="settings-row">
+          <span>HAPTICS (GETAR)</span>
+          <button id="btn-pause-haptics" class="fog-toggle-btn active" type="button">ON</button>
+        </div>
+        <div class="settings-row">
+          <span>GRID LINES</span>
+          <button id="btn-pause-grid" class="fog-toggle-btn active" type="button">ON</button>
+        </div>
+        <div class="settings-row">
+          <span>DAY / NIGHT CYCLE</span>
+          <button id="btn-pause-daynight" class="fog-toggle-btn active" type="button">ON</button>
+        </div>
         <button id="btn-pause-resume" class="cta-btn" type="button">RESUME BATTLE</button>
         <button id="btn-pause-codex" class="cta-btn secondary-btn" type="button">TACTICAL CODEX (?)</button>
         <button id="btn-pause-restart" class="cta-btn secondary-btn" type="button">RESTART BATTLE</button>
         <button id="btn-pause-menu-home" class="cta-btn secondary-btn" type="button">SAVE &amp; MAIN MENU</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Dedicated Settings Modal -->
+  <div id="settings-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="Game Settings">
+    <div class="overlay-card" style="width: min(92vw, 400px); display: flex; flex-direction: column; gap: 8px;">
+      <h2 class="overlay-title">⚙ SETTINGS</h2>
+      <div class="settings-row">
+        <span>MUSIC (BGM)</span>
+        <button id="btn-set-music" class="fog-toggle-btn active" type="button">ON</button>
+      </div>
+      <div class="settings-row">
+        <span>SOUND EFFECTS (SFX)</span>
+        <button id="btn-set-sfx" class="fog-toggle-btn active" type="button">ON</button>
+      </div>
+      <div class="settings-row">
+        <span>FOG OF WAR (SCOUTING)</span>
+        <button id="btn-set-fog" class="fog-toggle-btn" type="button">OFF</button>
+      </div>
+      <div class="settings-row">
+        <span>DAY / DUSK / NIGHT CYCLE</span>
+        <button id="btn-set-daynight" class="fog-toggle-btn active" type="button">ON</button>
+      </div>
+      <div class="settings-row">
+        <span>HAPTIC FEEDBACK (GETAR)</span>
+        <button id="btn-set-haptics" class="fog-toggle-btn active" type="button">ON</button>
+      </div>
+      <div class="settings-row">
+        <span>TACTICAL GRID LINES</span>
+        <button id="btn-set-grid" class="fog-toggle-btn active" type="button">ON</button>
+      </div>
+      <button id="btn-settings-close" class="doctrine-cancel" type="button" style="margin-top: 6px;">BACK</button>
+    </div>
+  </div>
+
+  <!-- Branching Unit Promotion Modal (Veteran ★ Path A / B) -->
+  <div id="promotion-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="Choose Unit Promotion">
+    <div class="overlay-card doctrine-card">
+      <h2 class="overlay-title" id="promo-title">★ VETERAN PROMOTION</h2>
+      <p class="overlay-subtitle" id="promo-subtitle">Choose a permanent tactical specialization:</p>
+      <div class="doctrine-grid" id="promo-options"></div>
+    </div>
+  </div>
+
+  <!-- 6-Player Local Hotseat Lobby Modal -->
+  <div id="hotseat-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="6-Player Local Hotseat">
+    <div class="overlay-card" style="width: min(94vw, 480px); display: flex; flex-direction: column; gap: 7px;">
+      <h2 class="overlay-title">👥 HOTSEAT (2–6 PLAYERS)</h2>
+      <p class="overlay-subtitle" style="margin: 0;">Configure Humans, AI Bots, and Allied Teams!</p>
+      <div id="hotseat-seat-list" style="display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow-y: auto;"></div>
+      <button id="btn-hotseat-start" class="cta-btn" type="button" style="width: 100%;">START HOTSEAT BATTLE</button>
+      <button id="btn-hotseat-close" class="doctrine-cancel" type="button">BACK</button>
+    </div>
+  </div>
+
+  <!-- Custom Map & Rules Studio Modal -->
+  <div id="map-studio-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="Custom Map Studio">
+    <div class="overlay-card" style="width: min(95vw, 500px); display: flex; flex-direction: column; gap: 6px; max-height: 90dvh; overflow-y: auto;">
+      <h2 class="overlay-title">🗺 MAP &amp; RULES STUDIO</h2>
+      <div style="display: flex; gap: 6px; align-items: center;">
+        <input id="studio-map-name" type="text" value="My Custom Arena" maxlength="24" style="flex: 1; background: #1a140f; border: 1px solid var(--panel-border); color: var(--text-main); font-family: 'Silkscreen', monospace; font-size: 11px; padding: 6px 8px; border-radius: 4px;">
+        <select id="studio-size" style="background: #1a140f; border: 1px solid var(--panel-border); color: var(--text-main); font-family: 'Silkscreen', monospace; font-size: 10px; padding: 6px; border-radius: 4px;">
+          <option value="10">10×10</option>
+          <option value="12">12×12</option>
+          <option value="14">14×14</option>
+        </select>
+      </div>
+      <div class="studio-brush-row" id="studio-brushes">
+        <button type="button" class="studio-brush-btn active" data-brush="G">GRASS</button>
+        <button type="button" class="studio-brush-btn" data-brush="R">ROAD</button>
+        <button type="button" class="studio-brush-btn" data-brush="F">FOREST</button>
+        <button type="button" class="studio-brush-btn" data-brush="H">HILLS</button>
+        <button type="button" class="studio-brush-btn" data-brush="W">WATER</button>
+        <button type="button" class="studio-brush-btn" data-brush="B">BRIDGE</button>
+      </div>
+      <div style="display: flex; justify-content: center;">
+        <canvas id="studio-canvas" width="220" height="220" style="border: 2px solid var(--gold); border-radius: 4px; cursor: crosshair; touch-action: none;"></canvas>
+      </div>
+      <div class="studio-rules-grid">
+        <label>START GOLD<input id="studio-gold" type="number" min="40" max="500" step="20" value="120"></label>
+        <label>START WOOD<input id="studio-wood" type="number" min="20" max="500" step="20" value="80"></label>
+        <label>WAVES<input id="studio-waves" type="number" min="3" max="20" step="1" value="8"></label>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px;">
+        <button id="btn-studio-save" class="cta-btn secondary-btn" type="button" style="font-size: 10px;">SAVE MAP</button>
+        <button id="btn-studio-play" class="cta-btn" type="button" style="font-size: 10px;">▶ PLAY CUSTOM MAP</button>
+      </div>
+      <button id="btn-studio-close" class="doctrine-cancel" type="button">BACK</button>
     </div>
   </div>
 
