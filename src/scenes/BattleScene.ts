@@ -684,7 +684,18 @@ export class BattleScene extends Phaser.Scene {
       this.load.spritesheet(fx, `assets/sprites/${fx}.png`, { frameWidth: 128, frameHeight: 128 });
     }
 
-    // Load full 4x2 animated Pillowfort character spritesheets (Row 0 = 4f Idle, Row 1 = 4f Attack)
+    const facSpecialistKinds = ['banner_bearer', 'royal_bodyguard', 'assassin', 'sapper'];
+    const nonRomeFactions = PLAYER_FACTION_ORDER.filter((f) => f !== 'rome');
+    const facSpecialistKeys: string[] = [];
+    for (const fid of nonRomeFactions) {
+      for (const sk of facSpecialistKinds) {
+        const key = `${sk}_${fid}`;
+        facSpecialistKeys.push(key);
+        this.load.image(key, `assets/sprites/${key}.png`);
+      }
+    }
+
+    // Load full 4x3 animated Pillowfort character spritesheets (Row 0 = Calm Idle, Row 1 = Attack, Row 2 = Post-Kill!)
     this.animatedUnitKeys = [
       ...PLAYER_FACTION_ORDER.flatMap((fid) => facUnitKinds.map((uk) => `${uk}_${fid}`)),
       ...PLAYER_FACTION_ORDER.map((fid) => `cmd_${fid}`),
@@ -692,6 +703,7 @@ export class BattleScene extends Phaser.Scene {
       'sorceress',
       'skeleton',
       ...specialistUnits,
+      ...facSpecialistKeys,
       ...classicEnemyAtk,
       ...newEnemyUnits,
     ];
@@ -853,6 +865,14 @@ export class BattleScene extends Phaser.Scene {
           key: `anim_${k}_atk`,
           frames: this.anims.generateFrameNumbers(sheetKey, { start: 4, end: 7 }),
           frameRate: 12,
+          repeat: 0,
+        });
+      }
+      if (!this.anims.exists(`anim_${k}_kill`)) {
+        this.anims.create({
+          key: `anim_${k}_kill`,
+          frames: this.anims.generateFrameNumbers(sheetKey, { start: 8, end: 11 }),
+          frameRate: 8,
           repeat: 0,
         });
       }
@@ -6424,6 +6444,17 @@ export class BattleScene extends Phaser.Scene {
     });
   }
 
+  private playUnitKillPose(unitId: string): void {
+    const v = this.unitVisuals.get(unitId);
+    if (!v || !v.sprite || !v.sprite.active || !this.unitAnimationsEnabled) return;
+    const killAnim = `anim_${v.baseKey}_kill`;
+    if (!this.anims.exists(killAnim)) return;
+    v.sprite.play(killAnim);
+    v.sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+      this.restoreUnitIdleVisual(unitId);
+    });
+  }
+
   private playUnitHurtPose(unitId: string, durationMs = 220): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
@@ -6974,6 +7005,7 @@ export class BattleScene extends Phaser.Scene {
 
   private recordPlayerUnitKill(killer: UnitData): void {
     killer.kills = (killer.kills ?? 0) + 1;
+    this.playUnitKillPose(killer.id);
     const currentVet = killer.veterancy ?? 0;
     const pos = this.tileToScreen(killer.col, killer.row);
 

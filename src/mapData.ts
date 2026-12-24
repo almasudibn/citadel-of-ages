@@ -1963,6 +1963,12 @@ export function getFactionUnitTextureKey(
   ) {
     return `${kind}_${faction}`;
   }
+  if (
+    faction !== 'rome' &&
+    (kind === 'banner_bearer' || kind === 'royal_bodyguard' || kind === 'assassin' || kind === 'sapper')
+  ) {
+    return `${kind}_${faction}`;
+  }
   return PLAYER_UNIT_BLUEPRINTS[kind].textureKey;
 }
 
@@ -2006,6 +2012,34 @@ export function getFactionUnitName(kind: PlayerUnitKind, faction: PlayerFactionI
       persia: 'Royal Elephant',
       egypt: 'Nubian Elephant',
       nusantara: 'Gajah Perang',
+    },
+    banner_bearer: {
+      rome: 'Aquilifer',
+      greece: 'Hoplite Standard',
+      persia: 'Derafsh Bearer',
+      egypt: 'Horus Standard',
+      nusantara: 'Panji Gula Kelapa',
+    },
+    royal_bodyguard: {
+      rome: 'Praetorian Guard',
+      greece: 'Agema Guard',
+      persia: 'Melophoroi Guard',
+      egypt: 'Khopesh Guard',
+      nusantara: 'Pengawal Keraton',
+    },
+    assassin: {
+      rome: 'Speculator',
+      greece: 'Peltast Scout',
+      persia: 'Hashashin',
+      egypt: 'Desert Stalker',
+      nusantara: 'Pendekar Silat',
+    },
+    sapper: {
+      rome: 'Roman Sapper',
+      greece: 'Greek Engineer',
+      persia: 'Persian Sapper',
+      egypt: 'Nile Quarryman',
+      nusantara: 'Tukang Wilwatikta',
     },
   };
   return table[kind]?.[faction] ?? PLAYER_UNIT_BLUEPRINTS[kind].name;
