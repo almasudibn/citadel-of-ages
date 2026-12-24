@@ -551,15 +551,54 @@ export class BattleScene extends Phaser.Scene {
     this.load.image('mobile_catapult', 'assets/sprites/mobile_catapult.png');
     this.load.image('stone_gate', 'assets/sprites/stone_gate.png');
     this.load.image('enemy_fortress', 'assets/sprites/enemy_fortress.png');
-    const facUnitKinds = ['hoplite', 'archer', 'cavalry', 'priestess', 'war_elephant', 'sky_guardian'];
-    const facAtkKinds = ['hoplite', 'archer', 'priestess'];
+    const facUnitKinds = [
+      'hoplite',
+      'archer',
+      'cavalry',
+      'priestess',
+      'war_elephant',
+      'mobile_catapult',
+      'sky_guardian',
+    ];
     for (const fid of PLAYER_FACTION_ORDER) {
       for (const uk of facUnitKinds) {
         this.load.image(`${uk}_${fid}`, `assets/sprites/${uk}_${fid}.png`);
+        this.load.image(`${uk}_${fid}_atk`, `assets/sprites/${uk}_${fid}_atk.png`);
       }
-      for (const ak of facAtkKinds) {
-        this.load.image(`${ak}_${fid}_atk`, `assets/sprites/${ak}_${fid}_atk.png`);
-      }
+      this.load.image(`hoplite_${fid}_guard`, `assets/sprites/hoplite_${fid}_guard.png`);
+      this.load.image(`hoplite_${fid}_hurt`, `assets/sprites/hoplite_${fid}_hurt.png`);
+      this.load.image(`wonder_${fid}`, `assets/sprites/wonder_${fid}.png`);
+    }
+    const classicEnemyAtk = [
+      'raider',
+      'enemy_archer',
+      'armoured_swordsman',
+      'raider_cavalry',
+      'enemy_shaman',
+      'battering_ram',
+      'sky_raider',
+      'raider_warlord',
+      'siege_warlord',
+    ];
+    for (const ek of classicEnemyAtk) {
+      this.load.image(`${ek}_atk`, `assets/sprites/${ek}_atk.png`);
+    }
+    const vfxSheets = [
+      'fx_arrow',
+      'fx_javelin',
+      'fx_boulder',
+      'fx_fireball',
+      'fx_magic_orb',
+      'fx_slash',
+      'fx_hit_blood',
+      'fx_explosion',
+      'fx_burn',
+      'fx_shield_block',
+      'fx_heal',
+      'fx_armour_break',
+    ];
+    for (const fx of vfxSheets) {
+      this.load.spritesheet(fx, `assets/sprites/${fx}.png`, { frameWidth: 128, frameHeight: 128 });
     }
   }
 
@@ -663,6 +702,30 @@ export class BattleScene extends Phaser.Scene {
     this.fxLayer = this.add.container(0, 0);
     this.rainGraphics = this.add.graphics().setDepth(40);
     this.initRainDrops();
+    const vfxAnims = [
+      'fx_arrow',
+      'fx_javelin',
+      'fx_boulder',
+      'fx_fireball',
+      'fx_magic_orb',
+      'fx_slash',
+      'fx_hit_blood',
+      'fx_explosion',
+      'fx_burn',
+      'fx_shield_block',
+      'fx_heal',
+      'fx_armour_break',
+    ];
+    for (const fx of vfxAnims) {
+      if (!this.anims.exists(`anim_${fx}`) && this.textures.exists(fx)) {
+        this.anims.create({
+          key: `anim_${fx}`,
+          frames: this.anims.generateFrameNumbers(fx, { start: 0, end: 3 }),
+          frameRate: 14,
+          repeat: 0,
+        });
+      }
+    }
     this.damageFlashRect = this.add
       .rectangle(this.scale.width / 2, this.scale.height / 2, this.scale.width * 4, this.scale.height * 4, 0xdc2626, 1)
       .setOrigin(0.5, 0.5)
@@ -2189,10 +2252,6 @@ export class BattleScene extends Phaser.Scene {
       this.wonderVisual.container.destroy();
       this.wonderVisual = null;
     }
-    if (this.enemyFortressVisual) {
-      this.enemyFortressVisual.container.destroy();
-      this.enemyFortressVisual = null;
-    }
     const container = this.add.container(0, 0);
     const shadow = this.add.ellipse(0, 14, 38, 15, 0x000000, 0.44);
     const auraRing = this.add.ellipse(0, 12, 44, 18, 0xfacc15, 0.2);
@@ -2208,7 +2267,10 @@ export class BattleScene extends Phaser.Scene {
       ease: 'Sine.easeInOut',
     });
 
-    const sprite = this.add.image(0, 0, 'great_wonder').setOrigin(0.5, 0.62);
+    const wonderKey = this.textures.exists(`wonder_${this.playerFaction}`)
+      ? `wonder_${this.playerFaction}`
+      : 'great_wonder';
+    const sprite = this.add.image(0, 0, wonderKey).setOrigin(0.5, 0.62);
     const hpBg = this.add.rectangle(0, -30, 42, 7, 0x1a1410).setOrigin(0.5);
     hpBg.setStrokeStyle(1, 0xf5c542);
     const hpFill = this.add.rectangle(-20, -30, 40, 5, 0xfacc15).setOrigin(0, 0.5);
@@ -3408,6 +3470,17 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const isBurning = (unit.burnTurns ?? 0) > 0;
+    // Apply authentic Shield-Guard stance texture for Hoplites in Phalanx mode!
+    if (unit.kind === 'hoplite' && unit.faction === 'player') {
+      const baseKey = getFactionUnitTextureKey('hoplite', this.playerFaction);
+      const guardKey = `${baseKey}_guard`;
+      const curKey = v.sprite.texture.key;
+      if (unit.inPhalanx && this.textures.exists(guardKey) && curKey !== `${baseKey}_atk` && curKey !== `${baseKey}_hurt`) {
+        v.sprite.setTexture(guardKey);
+      } else if (!unit.inPhalanx && curKey === guardKey && this.textures.exists(baseKey)) {
+        v.sprite.setTexture(baseKey);
+      }
+    }
     const exhausted = unit.faction === 'player' && unit.hasAttacked;
     if (exhausted) {
       v.sprite.setTint(0x7c7c7c);
@@ -5661,17 +5734,60 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private playVfxAnim(
+    fxKey: string,
+    x: number,
+    y: number,
+    sizeScale = 1.15,
+    rotation = 0
+  ): void {
+    if (!this.fxLayer || !this.fxLayer.active || !this.textures.exists(fxKey)) return;
+    const sp = this.add.sprite(x, y, fxKey, 0);
+    const sz = Math.max(28, this.tileSize * sizeScale);
+    sp.setDisplaySize(sz, sz).setRotation(rotation);
+    this.fxLayer.add(sp);
+    if (this.anims.exists(`anim_${fxKey}`)) {
+      sp.play(`anim_${fxKey}`);
+      sp.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+        sp.destroy();
+      });
+    } else {
+      this.time.delayedCall(220, () => sp.destroy());
+    }
+  }
+
   private playUnitAttackPose(unitId: string, durationMs = 260): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
-    const baseKey = v.sprite.texture.key.replace(/_atk$/, '');
+    const baseKey = v.sprite.texture.key.replace(/_(atk|guard|hurt)$/, '');
     const atkKey = `${baseKey}_atk`;
     if (!this.textures.exists(atkKey)) return;
     v.sprite.setTexture(atkKey);
     this.time.delayedCall(durationMs, () => {
       const cur = this.unitVisuals.get(unitId);
-      if (cur && cur.sprite && cur.sprite.active && this.textures.exists(baseKey)) {
-        cur.sprite.setTexture(baseKey);
+      const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
+      if (cur && cur.sprite && cur.sprite.active) {
+        const restoreKey =
+          unit?.inPhalanx && this.textures.exists(`${baseKey}_guard`) ? `${baseKey}_guard` : baseKey;
+        if (this.textures.exists(restoreKey)) cur.sprite.setTexture(restoreKey);
+      }
+    });
+  }
+
+  private playUnitHurtPose(unitId: string, durationMs = 220): void {
+    const v = this.unitVisuals.get(unitId);
+    if (!v || !v.sprite || !v.sprite.active) return;
+    const baseKey = v.sprite.texture.key.replace(/_(atk|guard|hurt)$/, '');
+    const hurtKey = `${baseKey}_hurt`;
+    if (!this.textures.exists(hurtKey)) return;
+    v.sprite.setTexture(hurtKey);
+    this.time.delayedCall(durationMs, () => {
+      const cur = this.unitVisuals.get(unitId);
+      const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
+      if (cur && cur.sprite && cur.sprite.active) {
+        const restoreKey =
+          unit?.inPhalanx && this.textures.exists(`${baseKey}_guard`) ? `${baseKey}_guard` : baseKey;
+        if (this.textures.exists(restoreKey)) cur.sprite.setTexture(restoreKey);
       }
     });
   }
@@ -6072,6 +6188,10 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private spawnSlashEffect(x: number, y: number, color: number): void {
+    if (this.textures.exists('fx_slash')) {
+      this.playVfxAnim('fx_slash', x, y - 4, 1.25);
+      return;
+    }
     const ring = this.add
       .circle(x, y, Math.max(8, this.tileSize * 0.16), color, 0.25)
       .setStrokeStyle(3, color, 0.95);
@@ -6320,6 +6440,7 @@ export class BattleScene extends Phaser.Scene {
     ) {
       defender.armourBreakTurns = 2;
       const dPos = this.tileToScreen(defender.col, defender.row);
+      this.playVfxAnim('fx_armour_break', dPos.x, dPos.y - 6, 1.15);
       this.spawnFloatingText(dPos.x, dPos.y - 44, 'ARMOUR BREAK!', '#f59e0b', 90);
     }
 
@@ -6376,6 +6497,16 @@ export class BattleScene extends Phaser.Scene {
 
     const pos = this.tileToScreen(defender.col, defender.row);
     this.spawnBurst(pos.x, pos.y, isFromPlayer ? 0xfbbf24 : 0xef4444, isSplash ? 7 : 10);
+    if (reducedByPhalanx || defender.inPhalanx) {
+      this.playVfxAnim('fx_shield_block', pos.x, pos.y - 4, 1.15);
+    } else if (isSplash) {
+      this.playVfxAnim('fx_explosion', pos.x, pos.y - 4, 1.25);
+    } else {
+      this.playVfxAnim('fx_hit_blood', pos.x, pos.y - 4, 1.15);
+    }
+    if (defender.hp > 0) {
+      this.playUnitHurtPose(defender.id, 220);
+    }
 
     const suffix = isSplash
       ? ' SPLASH'
@@ -6528,9 +6659,14 @@ export class BattleScene extends Phaser.Scene {
   ): void {
     const scaleRatio = Math.max(0.55, this.tileSize / 52);
     if (style === 'boulder') {
-      const rock = this.add
-        .circle(fromX, fromY, Math.max(3.5, 6 * scaleRatio), 0x9ca3af)
-        .setStrokeStyle(Math.max(1.2, 2 * scaleRatio), 0x1f2937);
+      const rock = this.textures.exists('fx_boulder')
+        ? this.add.sprite(fromX, fromY, 'fx_boulder', 0).setDisplaySize(this.tileSize * 0.72, this.tileSize * 0.72)
+        : this.add
+            .circle(fromX, fromY, Math.max(3.5, 6 * scaleRatio), 0x9ca3af)
+            .setStrokeStyle(Math.max(1.2, 2 * scaleRatio), 0x1f2937);
+      if (rock instanceof Phaser.GameObjects.Sprite && this.anims.exists('anim_fx_boulder')) {
+        rock.play({ key: 'anim_fx_boulder', repeat: -1 });
+      }
       this.fxLayer.add(rock);
       const midX = (fromX + toX) * 0.5;
       const midY = Math.min(fromY, toY) - this.tileSize * 0.85;
@@ -6544,10 +6680,10 @@ export class BattleScene extends Phaser.Scene {
           const u = 1 - tracker.t;
           rock.x = u * u * fromX + 2 * u * tracker.t * midX + tracker.t * tracker.t * toX;
           rock.y = u * u * fromY + 2 * u * tracker.t * midY + tracker.t * tracker.t * toY;
-          rock.setScale(1 + Math.sin(tracker.t * Math.PI) * 0.5);
         },
         onComplete: () => {
           rock.destroy();
+          this.playVfxAnim('fx_explosion', toX, toY - 6, 1.45);
           onImpact();
         },
       });
@@ -6555,10 +6691,20 @@ export class BattleScene extends Phaser.Scene {
     }
 
     const angle = Phaser.Math.Angle.Between(fromX, fromY, toX, toY);
-    const width = Math.max(8, (style === 'bolt' ? 20 : 14) * scaleRatio);
-    const height = Math.max(2, (style === 'bolt' ? 4 : 3) * scaleRatio);
-    const color = style === 'bolt' ? 0x7dd3fc : 0xfef08a;
-    const proj = this.add.rectangle(fromX, fromY, width, height, color).setOrigin(0.5);
+    const fxKey = style === 'bolt' ? 'fx_javelin' : 'fx_arrow';
+    let proj: Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
+    if (this.textures.exists(fxKey)) {
+      const sp = this.add.sprite(fromX, fromY, fxKey, 0).setDisplaySize(this.tileSize * 0.82, this.tileSize * 0.82);
+      if (this.anims.exists(`anim_${fxKey}`)) {
+        sp.play({ key: `anim_${fxKey}`, repeat: -1 });
+      }
+      proj = sp;
+    } else {
+      const width = Math.max(8, (style === 'bolt' ? 20 : 14) * scaleRatio);
+      const height = Math.max(2, (style === 'bolt' ? 4 : 3) * scaleRatio);
+      const color = style === 'bolt' ? 0x7dd3fc : 0xfef08a;
+      proj = this.add.rectangle(fromX, fromY, width, height, color).setOrigin(0.5);
+    }
     proj.setRotation(angle);
     this.fxLayer.add(proj);
 
@@ -6847,6 +6993,7 @@ export class BattleScene extends Phaser.Scene {
         if (u.burnTurns === 0) u.burnDmg = 0;
         const pos = this.tileToScreen(u.col, u.row);
         this.spawnBurst(pos.x, pos.y, 0xf97316, 8);
+        this.playVfxAnim('fx_burn', pos.x, pos.y - 4, 1.2);
         this.spawnFloatingText(pos.x, pos.y - 22, `🔥 -${dmg} BURN`, '#fb923c');
         this.applyDamageToUnit(u, dmg, true, false, false, false);
       }

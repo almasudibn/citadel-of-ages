@@ -1654,6 +1654,7 @@ export function getFactionUnitTextureKey(
     kind === 'cavalry' ||
     kind === 'priestess' ||
     kind === 'war_elephant' ||
+    kind === 'mobile_catapult' ||
     kind === 'sky_guardian'
   ) {
     return `${kind}_${faction}`;
