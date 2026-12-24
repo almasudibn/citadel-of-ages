@@ -709,8 +709,8 @@ export class BattleScene extends Phaser.Scene {
     ];
     for (const k of this.animatedUnitKeys) {
       this.load.spritesheet(`${k}_sheet`, `assets/sprites/sheets/${k}_sheet.png`, {
-        frameWidth: 64,
-        frameHeight: 64,
+        frameWidth: 128,
+        frameHeight: 128,
       });
     }
   }
@@ -1489,27 +1489,22 @@ export class BattleScene extends Phaser.Scene {
   public choosePromotion(unitId: string, path: 'A' | 'B'): boolean {
     if (!this.pendingPromotion || this.pendingPromotion.unitId !== unitId) return false;
     const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
-    const paths = unit ? UNIT_PROMOTIONS[unit.kind as PlayerUnitKind] : null;
-    if (!unit || !paths) {
+    const promoCfg = unit ? UNIT_PROMOTIONS[unit.kind] : null;
+    if (!unit || !promoCfg) {
       this.pendingPromotion = null;
       this.emitHud();
       return false;
     }
-    const chosen = path === 'A' ? paths[0] : paths[1];
+    const chosenTitle = path === 'A' ? promoCfg.pathAName : promoCfg.pathBName;
     unit.promotionPath = path;
-    if (chosen.hpBonus) {
-      unit.maxHp += chosen.hpBonus;
-      unit.hp = Math.min(unit.maxHp, unit.hp + chosen.hpBonus);
-    }
-    if (chosen.atkBonus) unit.atk += chosen.atkBonus;
-    if (chosen.moveBonus) unit.moveRange += chosen.moveBonus;
-    if (chosen.armourBonus) unit.armour = Math.min(0.6, unit.armour + chosen.armourBonus);
+    unit.maxHp += 6;
+    unit.hp = Math.min(unit.maxHp, unit.hp + 10);
     this.pendingPromotion = null;
     const pos = this.tileToScreen(unit.col, unit.row);
     gameAudio.playSfx('era_fanfare', 0.85);
     gameHaptics.success();
-    this.playVfxAnim('fx_war_aura', pos.x, pos.y - 6, 1.3);
-    this.spawnFloatingText(pos.x, pos.y - 36, `★ ${chosen.title.toUpperCase()}!`, '#fde047');
+    this.playVfxAnim('fx_level_up', pos.x, pos.y - 8, 1.35);
+    this.spawnFloatingText(pos.x, pos.y - 36, `★ ${chosenTitle}!`, '#fde047');
     this.refreshUnitVisual(unit);
     this.saveBattleState();
     this.emitHud();
@@ -3174,6 +3169,7 @@ export class BattleScene extends Phaser.Scene {
     container.add([shadow, ring, sprite, hpBg, hpFill, badge, crownGfx, crownBadge, auraPip]);
     this.unitLayer.add(container);
 
+    // Only flying units keep a gentle vertical hover; ground units never use old artificial wobble!
     const bobTween = unit.isFlying
       ? this.tweens.add({
           targets: sprite,
@@ -3183,18 +3179,7 @@ export class BattleScene extends Phaser.Scene {
           repeat: -1,
           ease: 'Sine.easeInOut',
         })
-      : !hasAnimSheet
-        ? this.tweens.add({
-            targets: sprite,
-            y: -3.2,
-            angle: { from: -1.5, to: 1.5 },
-            duration: 720 + (this.nextEntityId % 5) * 90,
-            delay: (this.nextEntityId % 6) * 100,
-            yoyo: true,
-            repeat: -1,
-            ease: 'Sine.easeInOut',
-          })
-        : undefined;
+      : undefined;
 
     this.unitVisuals.set(unit.id, {
       container,
@@ -3927,6 +3912,38 @@ export class BattleScene extends Phaser.Scene {
     return mode;
   }
 
+  private getUnitSpriteScale(unit: UnitData): number {
+    return unit.kind === 'siege_warlord' || unit.kind === 'enemy_colossus'
+      ? 1.28
+      : unit.kind === 'raider_warlord' || unit.kind === 'enemy_wyvern'
+        ? 1.24
+        : unit.kind === 'war_elephant' ||
+            unit.kind === 'mobile_catapult' ||
+            unit.kind === 'battering_ram' ||
+            unit.kind === 'enemy_juggernaut' ||
+            unit.kind === 'enemy_siege_tower' ||
+            unit.kind === 'banner_bearer' ||
+            unit.kind === 'royal_bodyguard'
+          ? 1.2
+          : unit.kind === 'commander' ||
+              unit.kind === 'cavalry' ||
+              unit.kind === 'war_chariot' ||
+              unit.kind === 'camel_archer' ||
+              unit.kind === 'sky_guardian' ||
+              unit.kind === 'raider_cavalry' ||
+              unit.kind === 'enemy_scythe_chariot' ||
+              unit.kind === 'sky_raider' ||
+              unit.kind === 'armoured_swordsman'
+            ? 1.1
+            : 1.04;
+  }
+
+  private applyUnitSpriteDisplaySize(unit: UnitData | undefined, v: UnitVisual): void {
+    const scale = unit ? this.getUnitSpriteScale(unit) : 1.04;
+    const targetPx = this.tileSize * scale;
+    v.sprite.setDisplaySize(targetPx, targetPx);
+  }
+
   private positionUnitVisual(unit: UnitData): void {
     const v = this.unitVisuals.get(unit.id);
     if (!v) return;
@@ -3935,31 +3952,7 @@ export class BattleScene extends Phaser.Scene {
     const hillLift = terrain === 'hills' ? -this.tileSize * 0.08 : 0;
     v.container.setPosition(pos.x, pos.y + hillLift);
 
-    const spriteScale =
-      unit.kind === 'siege_warlord' || unit.kind === 'enemy_colossus'
-        ? 1.28
-        : unit.kind === 'raider_warlord' || unit.kind === 'enemy_wyvern'
-          ? 1.24
-          : unit.kind === 'war_elephant' ||
-              unit.kind === 'mobile_catapult' ||
-              unit.kind === 'battering_ram' ||
-              unit.kind === 'enemy_juggernaut' ||
-              unit.kind === 'enemy_siege_tower' ||
-              unit.kind === 'banner_bearer' ||
-              unit.kind === 'royal_bodyguard'
-            ? 1.2
-            : unit.kind === 'commander' ||
-                unit.kind === 'cavalry' ||
-                unit.kind === 'war_chariot' ||
-                unit.kind === 'camel_archer' ||
-                unit.kind === 'sky_guardian' ||
-                unit.kind === 'raider_cavalry' ||
-                unit.kind === 'enemy_scythe_chariot' ||
-                unit.kind === 'sky_raider' ||
-                unit.kind === 'armoured_swordsman'
-              ? 1.1
-              : 1.04;
-    v.sprite.setDisplaySize(this.tileSize * spriteScale, this.tileSize * spriteScale);
+    this.applyUnitSpriteDisplaySize(unit, v);
     const ringScale =
       unit.isBoss || unit.kind === 'war_elephant' ? 0.84 : unit.isCommander ? 0.78 : 0.72;
     v.shadow.setPosition(0, this.tileSize * 0.25).setSize(this.tileSize * 0.62, this.tileSize * 0.24);
@@ -4042,12 +4035,15 @@ export class BattleScene extends Phaser.Scene {
       if (unit.inPhalanx && this.textures.exists(guardKey) && !isPlayingAtk && curKey !== `${baseKey}_atk` && curKey !== `${baseKey}_hurt`) {
         v.sprite.stop();
         v.sprite.setTexture(guardKey);
+        this.applyUnitSpriteDisplaySize(unit, v);
       } else if (!unit.inPhalanx && curKey === guardKey) {
-        if (this.anims.exists(`anim_${baseKey}_idle`)) {
+        if (this.unitAnimationsEnabled && this.anims.exists(`anim_${baseKey}_idle`)) {
           v.sprite.play(`anim_${baseKey}_idle`);
         } else if (this.textures.exists(baseKey)) {
+          v.sprite.stop();
           v.sprite.setTexture(baseKey);
         }
+        this.applyUnitSpriteDisplaySize(unit, v);
       }
     }
     const exhausted = unit.faction === 'player' && unit.hasAttacked;
@@ -6421,16 +6417,19 @@ export class BattleScene extends Phaser.Scene {
       cur.sprite.stop();
       cur.sprite.setTexture(baseKey);
     }
+    this.applyUnitSpriteDisplaySize(unit, cur);
   }
 
   private playUnitAttackPose(unitId: string, durationMs = 260): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
     if (!this.unitAnimationsEnabled) return;
+    const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
     const baseKey = v.baseKey;
     const atkAnim = `anim_${baseKey}_atk`;
     if (this.anims.exists(atkAnim)) {
       v.sprite.play(atkAnim);
+      this.applyUnitSpriteDisplaySize(unit, v);
       v.sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
         this.restoreUnitIdleVisual(unitId);
       });
@@ -6439,6 +6438,7 @@ export class BattleScene extends Phaser.Scene {
     const atkKey = `${baseKey}_atk`;
     if (!this.textures.exists(atkKey)) return;
     v.sprite.setTexture(atkKey);
+    this.applyUnitSpriteDisplaySize(unit, v);
     this.time.delayedCall(durationMs, () => {
       this.restoreUnitIdleVisual(unitId);
     });
@@ -6447,9 +6447,11 @@ export class BattleScene extends Phaser.Scene {
   private playUnitKillPose(unitId: string): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active || !this.unitAnimationsEnabled) return;
+    const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
     const killAnim = `anim_${v.baseKey}_kill`;
     if (!this.anims.exists(killAnim)) return;
     v.sprite.play(killAnim);
+    this.applyUnitSpriteDisplaySize(unit, v);
     v.sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
       this.restoreUnitIdleVisual(unitId);
     });
@@ -6458,11 +6460,13 @@ export class BattleScene extends Phaser.Scene {
   private playUnitHurtPose(unitId: string, durationMs = 220): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
+    const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
     const baseKey = v.baseKey;
     const hurtKey = `${baseKey}_hurt`;
     if (!this.textures.exists(hurtKey)) return;
     v.sprite.stop();
     v.sprite.setTexture(hurtKey);
+    this.applyUnitSpriteDisplaySize(unit, v);
     this.time.delayedCall(durationMs, () => {
       this.restoreUnitIdleVisual(unitId);
     });
@@ -7035,14 +7039,14 @@ export class BattleScene extends Phaser.Scene {
       this.playVfxAnim('fx_level_up', pos.x, pos.y - 8, 1.25);
       this.spawnBurst(pos.x, pos.y, 0xfacc15, 16);
       this.spawnFloatingText(pos.x, pos.y - 36, '★ VETERAN! (+10% & PROMOTION)', '#fde047', 160);
-      const promoPaths = UNIT_PROMOTIONS[killer.kind as PlayerUnitKind];
-      if (promoPaths && !killer.promotionPath && !this.pendingPromotion) {
+      const promoCfg = UNIT_PROMOTIONS[killer.kind];
+      if (promoCfg && !killer.promotionPath && !this.pendingPromotion) {
         this.pendingPromotion = {
           unitId: killer.id,
           unitName: killer.name,
           unitKind: killer.kind as PlayerUnitKind,
-          pathA: promoPaths[0],
-          pathB: promoPaths[1],
+          pathA: { id: 'A', title: promoCfg.pathAName, desc: promoCfg.pathADesc },
+          pathB: { id: 'B', title: promoCfg.pathBName, desc: promoCfg.pathBDesc },
         };
       }
       this.refreshUnitVisual(killer);
