@@ -224,7 +224,8 @@ interface UnitVisual {
   container: Phaser.GameObjects.Container;
   shadow: Phaser.GameObjects.Ellipse;
   ring: Phaser.GameObjects.Ellipse;
-  sprite: Phaser.GameObjects.Image;
+  sprite: Phaser.GameObjects.Sprite;
+  baseKey: string;
   hpBg: Phaser.GameObjects.Rectangle;
   hpFill: Phaser.GameObjects.Rectangle;
   badge: Phaser.GameObjects.Text;
@@ -524,6 +525,8 @@ export class BattleScene extends Phaser.Scene {
     );
   }
 
+  private animatedUnitKeys: string[] = [];
+
   public preload(): void {
     this.load.image('tile_grass', 'assets/tiles/grass.png');
     this.load.image('tile_sand', 'assets/tiles/sand.png');
@@ -677,6 +680,23 @@ export class BattleScene extends Phaser.Scene {
     for (const fx of vfxSheets) {
       this.load.spritesheet(fx, `assets/sprites/${fx}.png`, { frameWidth: 128, frameHeight: 128 });
     }
+
+    // Load full 4x2 animated Pillowfort character spritesheets (Row 0 = 4f Idle, Row 1 = 4f Attack)
+    this.animatedUnitKeys = [
+      ...PLAYER_FACTION_ORDER.flatMap((fid) => facUnitKinds.map((uk) => `${uk}_${fid}`)),
+      ...PLAYER_FACTION_ORDER.map((fid) => `cmd_${fid}`),
+      'sapper',
+      'sorceress',
+      ...specialistUnits,
+      ...classicEnemyAtk,
+      ...newEnemyUnits,
+    ];
+    for (const k of this.animatedUnitKeys) {
+      this.load.spritesheet(`${k}_sheet`, `assets/sprites/sheets/${k}_sheet.png`, {
+        frameWidth: 128,
+        frameHeight: 128,
+      });
+    }
   }
 
   public init(): void {
@@ -805,6 +825,27 @@ export class BattleScene extends Phaser.Scene {
           key: `anim_${fx}`,
           frames: this.anims.generateFrameNumbers(fx, { start: 0, end: 3 }),
           frameRate: 14,
+          repeat: 0,
+        });
+      }
+    }
+    // Register authentic 4-frame Idle & 4-frame Attack animations from Pillowfort 4x2 sheets
+    for (const k of this.animatedUnitKeys) {
+      const sheetKey = `${k}_sheet`;
+      if (!this.textures.exists(sheetKey)) continue;
+      if (!this.anims.exists(`anim_${k}_idle`)) {
+        this.anims.create({
+          key: `anim_${k}_idle`,
+          frames: this.anims.generateFrameNumbers(sheetKey, { start: 0, end: 3 }),
+          frameRate: 6,
+          repeat: -1,
+        });
+      }
+      if (!this.anims.exists(`anim_${k}_atk`)) {
+        this.anims.create({
+          key: `anim_${k}_atk`,
+          frames: this.anims.generateFrameNumbers(sheetKey, { start: 4, end: 7 }),
+          frameRate: 12,
           repeat: 0,
         });
       }
@@ -2933,7 +2974,13 @@ export class BattleScene extends Phaser.Scene {
         ? getFactionUnitTextureKey(unit.kind as PlayerUnitKind, this.playerFaction)
         : getEnemyFactionTextureKey(unit.kind as EnemyUnitKind, this.enemyFaction);
 
-    const sprite = this.add.image(0, 0, texKey).setOrigin(0.5, 0.62);
+    const sheetKey = `${texKey}_sheet`;
+    const hasAnimSheet = this.textures.exists(sheetKey) && this.anims.exists(`anim_${texKey}_idle`);
+    const sprite = this.add.sprite(0, 0, hasAnimSheet ? sheetKey : texKey, 0).setOrigin(0.5, 0.62);
+    if (hasAnimSheet) {
+      sprite.play(`anim_${texKey}_idle`);
+      sprite.anims.setProgress(((this.nextEntityId % 4) * 0.25) % 1);
+    }
     if (unit.faction === 'enemy' && this.enemyFaction !== 'raiders') {
       // Face enemy civilization units left/south toward the player
       sprite.setFlipX(true);
@@ -2984,22 +3031,25 @@ export class BattleScene extends Phaser.Scene {
           repeat: -1,
           ease: 'Sine.easeInOut',
         })
-      : this.tweens.add({
-          targets: sprite,
-          y: -3.2,
-          angle: { from: -1.5, to: 1.5 },
-          duration: 720 + (this.nextEntityId % 5) * 90,
-          delay: (this.nextEntityId % 6) * 100,
-          yoyo: true,
-          repeat: -1,
-          ease: 'Sine.easeInOut',
-        });
+      : !hasAnimSheet
+        ? this.tweens.add({
+            targets: sprite,
+            y: -3.2,
+            angle: { from: -1.5, to: 1.5 },
+            duration: 720 + (this.nextEntityId % 5) * 90,
+            delay: (this.nextEntityId % 6) * 100,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut',
+          })
+        : undefined;
 
     this.unitVisuals.set(unit.id, {
       container,
       shadow,
       ring,
       sprite,
+      baseKey: texKey,
       hpBg,
       hpFill,
       badge,
@@ -3798,13 +3848,19 @@ export class BattleScene extends Phaser.Scene {
     const isBurning = (unit.burnTurns ?? 0) > 0;
     // Apply authentic Shield-Guard stance texture for Hoplites in Phalanx mode!
     if (unit.kind === 'hoplite' && unit.faction === 'player') {
-      const baseKey = getFactionUnitTextureKey('hoplite', this.playerFaction);
+      const baseKey = v.baseKey;
       const guardKey = `${baseKey}_guard`;
       const curKey = v.sprite.texture.key;
-      if (unit.inPhalanx && this.textures.exists(guardKey) && curKey !== `${baseKey}_atk` && curKey !== `${baseKey}_hurt`) {
+      const isPlayingAtk = v.sprite.anims.isPlaying && v.sprite.anims.currentAnim?.key === `anim_${baseKey}_atk`;
+      if (unit.inPhalanx && this.textures.exists(guardKey) && !isPlayingAtk && curKey !== `${baseKey}_atk` && curKey !== `${baseKey}_hurt`) {
+        v.sprite.stop();
         v.sprite.setTexture(guardKey);
-      } else if (!unit.inPhalanx && curKey === guardKey && this.textures.exists(baseKey)) {
-        v.sprite.setTexture(baseKey);
+      } else if (!unit.inPhalanx && curKey === guardKey) {
+        if (this.anims.exists(`anim_${baseKey}_idle`)) {
+          v.sprite.play(`anim_${baseKey}_idle`);
+        } else if (this.textures.exists(baseKey)) {
+          v.sprite.setTexture(baseKey);
+        }
       }
     }
     const exhausted = unit.faction === 'player' && unit.hasAttacked;
@@ -6101,39 +6157,51 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
+  private restoreUnitIdleVisual(unitId: string): void {
+    const cur = this.unitVisuals.get(unitId);
+    const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
+    if (!cur || !cur.sprite || !cur.sprite.active) return;
+    const baseKey = cur.baseKey;
+    if (unit?.inPhalanx && this.textures.exists(`${baseKey}_guard`)) {
+      cur.sprite.stop();
+      cur.sprite.setTexture(`${baseKey}_guard`);
+    } else if (this.anims.exists(`anim_${baseKey}_idle`)) {
+      cur.sprite.play(`anim_${baseKey}_idle`, true);
+    } else if (this.textures.exists(baseKey)) {
+      cur.sprite.setTexture(baseKey);
+    }
+  }
+
   private playUnitAttackPose(unitId: string, durationMs = 260): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
-    const baseKey = v.sprite.texture.key.replace(/_(atk|guard|hurt)$/, '');
+    const baseKey = v.baseKey;
+    const atkAnim = `anim_${baseKey}_atk`;
+    if (this.anims.exists(atkAnim)) {
+      v.sprite.play(atkAnim);
+      v.sprite.once(Phaser.Animations.Events.ANIMATION_COMPLETE, () => {
+        this.restoreUnitIdleVisual(unitId);
+      });
+      return;
+    }
     const atkKey = `${baseKey}_atk`;
     if (!this.textures.exists(atkKey)) return;
     v.sprite.setTexture(atkKey);
     this.time.delayedCall(durationMs, () => {
-      const cur = this.unitVisuals.get(unitId);
-      const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
-      if (cur && cur.sprite && cur.sprite.active) {
-        const restoreKey =
-          unit?.inPhalanx && this.textures.exists(`${baseKey}_guard`) ? `${baseKey}_guard` : baseKey;
-        if (this.textures.exists(restoreKey)) cur.sprite.setTexture(restoreKey);
-      }
+      this.restoreUnitIdleVisual(unitId);
     });
   }
 
   private playUnitHurtPose(unitId: string, durationMs = 220): void {
     const v = this.unitVisuals.get(unitId);
     if (!v || !v.sprite || !v.sprite.active) return;
-    const baseKey = v.sprite.texture.key.replace(/_(atk|guard|hurt)$/, '');
+    const baseKey = v.baseKey;
     const hurtKey = `${baseKey}_hurt`;
     if (!this.textures.exists(hurtKey)) return;
+    v.sprite.stop();
     v.sprite.setTexture(hurtKey);
     this.time.delayedCall(durationMs, () => {
-      const cur = this.unitVisuals.get(unitId);
-      const unit = this.units.find((u) => u.id === unitId && u.hp > 0);
-      if (cur && cur.sprite && cur.sprite.active) {
-        const restoreKey =
-          unit?.inPhalanx && this.textures.exists(`${baseKey}_guard`) ? `${baseKey}_guard` : baseKey;
-        if (this.textures.exists(restoreKey)) cur.sprite.setTexture(restoreKey);
-      }
+      this.restoreUnitIdleVisual(unitId);
     });
   }
 
@@ -6341,7 +6409,22 @@ export class BattleScene extends Phaser.Scene {
     this.gold += 30;
     const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
     gameAudio.playSfx('gold_pickup');
+    gameHaptics.light();
     this.spawnFloatingText(cPos.x, cPos.y - 36, 'MARKET: -40W → +30G!', '#fde047');
+    this.saveBattleState();
+    this.emitHud();
+    return true;
+  }
+
+  public tradeGoldForWood(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.gold < 40) return false;
+    this.gold -= 40;
+    this.wood += 30;
+    const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
+    gameAudio.playSfx('gold_pickup');
+    gameHaptics.light();
+    this.spawnFloatingText(cPos.x, cPos.y - 36, 'MARKET: -40G → +30W!', '#86efac');
     this.saveBattleState();
     this.emitHud();
     return true;

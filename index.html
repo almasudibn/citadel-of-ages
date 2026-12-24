@@ -3094,6 +3094,7 @@
       <button id="btn-zoom-fit" class="zoom-btn zoom-fit-btn" type="button" aria-label="Toggle Fit or Full Screen Map" title="Toggle Fit / Fill Map">FIT</button>
       <button id="btn-zoom-out" class="zoom-btn" type="button" aria-label="Zoom Out" title="Zoom Out">−</button>
       <button id="btn-minimap-toggle" class="zoom-btn zoom-fit-btn" type="button" aria-label="Toggle Mini-Map" title="Toggle Mini-Map">MAP</button>
+      <button id="btn-market-toggle" class="zoom-btn zoom-fit-btn" type="button" aria-label="Open Market Trade" title="Market Trade (Gold ↔ Wood)" style="border-color: #facc15; color: #fde047;">⚖</button>
     </div>
 
     <!-- Interactive Tap-to-Jump Mini-Map -->
@@ -3392,6 +3393,47 @@
         <button id="btn-pause-restart" class="cta-btn secondary-btn" type="button">RESTART BATTLE</button>
         <button id="btn-pause-menu-home" class="cta-btn secondary-btn" type="button">SAVE &amp; MAIN MENU</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Dedicated Settings Modal -->
+  <div id="market-overlay" class="overlay-backdrop hud-hidden" role="dialog" aria-modal="true" aria-label="Market Trade">
+    <div class="overlay-card" style="width: min(92vw, 390px); display: flex; flex-direction: column; gap: 10px;">
+      <h2 class="overlay-title">⚖ IMPERIAL MARKET</h2>
+      <p class="overlay-subtitle" style="margin: 0;">Exchange Gold &amp; Wood anytime during your turn.</p>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <div class="settings-row" style="justify-content: center; gap: 6px;">
+          <span style="color: #fde047;">GOLD:</span>
+          <strong id="market-gold-val" style="color: #fde047;">0</strong>
+        </div>
+        <div class="settings-row" style="justify-content: center; gap: 6px;">
+          <span style="color: #86efac;">WOOD:</span>
+          <strong id="market-wood-val" style="color: #86efac;">0</strong>
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px;">
+        <button id="btn-trade-w2g" class="ctx-item" type="button" style="width: 100%; justify-content: space-between;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <img class="ctx-icon" src="assets/sprites/village_mine.png" alt="Sell Wood">
+            <div class="ctx-meta">
+              <span class="ctx-name">SELL WOOD → GOLD</span>
+              <span class="ctx-desc">Trade 40 Wood for +30 Gold</span>
+            </div>
+          </div>
+          <div class="ctx-cost"><span class="cost-wood">40W</span><span class="cost-gold">→ +30G</span></div>
+        </button>
+        <button id="btn-trade-g2w" class="ctx-item" type="button" style="width: 100%; justify-content: space-between;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <img class="ctx-icon" src="assets/sprites/lumber_mill.png" alt="Buy Wood">
+            <div class="ctx-meta">
+              <span class="ctx-name">BUY WOOD ← GOLD</span>
+              <span class="ctx-desc">Trade 40 Gold for +30 Wood</span>
+            </div>
+          </div>
+          <div class="ctx-cost"><span class="cost-gold">40G</span><span class="cost-wood">→ +30W</span></div>
+        </button>
+      </div>
+      <button id="btn-market-close" class="doctrine-cancel" type="button">CLOSE</button>
     </div>
   </div>
 

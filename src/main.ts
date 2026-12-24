@@ -1264,43 +1264,24 @@ async function boot(): Promise<void> {
         ctxOptions.appendChild(btn);
       }
 
-      // 0 A.D. Citadel Market (Late-game Wood Sink!)
-      if (!snap.activeMenu.origin) {
-        const mktBtn = document.createElement('button');
-        mktBtn.type = 'button';
-        mktBtn.className = 'ctx-item';
-        mktBtn.disabled = snap.wood < 40;
-        mktBtn.innerHTML = `
-          <img class="ctx-icon" src="assets/sprites/village_mine.png" alt="Market">
+      // Citadel Fortify option when damaged (Market Trade now has its own dedicated ⚖ button!)
+      if (!snap.activeMenu.origin && snap.citadelHp < snap.citadelMaxHp) {
+        const fortBtn = document.createElement('button');
+        fortBtn.type = 'button';
+        fortBtn.className = 'ctx-item';
+        fortBtn.disabled = snap.wood < 45;
+        fortBtn.innerHTML = `
+          <img class="ctx-icon" src="assets/sprites/citadel.png" alt="Fortify">
           <div class="ctx-meta">
-            <span class="ctx-name">MARKET TRADE</span>
-            <span class="ctx-desc">Sell 40 Wood for +30 Gold</span>
-            <div class="ctx-cost"><span class="cost-wood">40W</span><span class="cost-gold">→ +30G</span></div>
+            <span class="ctx-name">FORTIFY CITADEL</span>
+            <span class="ctx-desc">Restore +25 Citadel HP</span>
+            <div class="ctx-cost"><span class="cost-wood">45W</span></div>
           </div>
         `;
-        mktBtn.addEventListener('click', () => {
-          battleScene.tradeWoodForGold();
+        fortBtn.addEventListener('click', () => {
+          battleScene.fortifyCitadelWithWood();
         });
-        ctxOptions.appendChild(mktBtn);
-
-        if (snap.citadelHp < snap.citadelMaxHp) {
-          const fortBtn = document.createElement('button');
-          fortBtn.type = 'button';
-          fortBtn.className = 'ctx-item';
-          fortBtn.disabled = snap.wood < 45;
-          fortBtn.innerHTML = `
-            <img class="ctx-icon" src="assets/sprites/citadel.png" alt="Fortify">
-            <div class="ctx-meta">
-              <span class="ctx-name">FORTIFY CITADEL</span>
-              <span class="ctx-desc">Restore +25 Citadel HP</span>
-              <div class="ctx-cost"><span class="cost-wood">45W</span></div>
-            </div>
-          `;
-          fortBtn.addEventListener('click', () => {
-            battleScene.fortifyCitadelWithWood();
-          });
-          ctxOptions.appendChild(fortBtn);
-        }
+        ctxOptions.appendChild(fortBtn);
       }
     }
   }
@@ -1529,6 +1510,16 @@ async function boot(): Promise<void> {
         btnOutpost.disabled = !snap.canAffordOutpost;
       }
     }
+
+    // Sync Market Trade Modal balances & button states
+    const mktGoldEl = document.getElementById('market-gold-val');
+    const mktWoodEl = document.getElementById('market-wood-val');
+    const btnW2G = document.getElementById('btn-trade-w2g') as HTMLButtonElement | null;
+    const btnG2W = document.getElementById('btn-trade-g2w') as HTMLButtonElement | null;
+    if (mktGoldEl) mktGoldEl.textContent = String(snap.gold);
+    if (mktWoodEl) mktWoodEl.textContent = String(snap.wood);
+    if (btnW2G) btnW2G.disabled = snap.phase !== 'player' || snap.wood < 40;
+    if (btnG2W) btnG2W.disabled = snap.phase !== 'player' || snap.gold < 40;
 
     // Sync Settings & Pause toggles
     const syncToggle = (id: string, on: boolean) => {
@@ -2179,6 +2170,26 @@ async function boot(): Promise<void> {
   // Field Outpost button
   document.getElementById('btn-outpost')?.addEventListener('click', () => {
     battleScene.buildFieldOutpost();
+  });
+
+  // Dedicated Market Trade Modal (Gold <-> Wood)
+  const marketOverlay = document.getElementById('market-overlay');
+  document.getElementById('btn-market-toggle')?.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    battleScene.closeMenu();
+    marketOverlay?.classList.remove('hud-hidden');
+    battleScene.refreshHud();
+  });
+  document.getElementById('btn-market-close')?.addEventListener('click', () => {
+    gameAudio.playSfx('select', 0.75);
+    marketOverlay?.classList.add('hud-hidden');
+  });
+  document.getElementById('btn-trade-w2g')?.addEventListener('click', () => {
+    battleScene.tradeWoodForGold();
+  });
+  document.getElementById('btn-trade-g2w')?.addEventListener('click', () => {
+    battleScene.tradeGoldForWood();
   });
 
   // Settings Modal & Pause Toggles
