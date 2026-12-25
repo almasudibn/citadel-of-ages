@@ -366,6 +366,13 @@ export class BattleScene extends Phaser.Scene {
   public unitAnimationsEnabled =
     typeof window === 'undefined' || window.localStorage?.getItem('citadel_unit_anims_v1') !== '0';
   private busyWatchdogSec = 0;
+  private enemyTurnWatchdogSec = 0;
+  private waveCheckpoint: BattleSaveData | null = null;
+  private totalDamageDealt = 0;
+  private unitsLost = 0;
+  private totalGoldEarned = 0;
+  private lastTapAt = 0;
+  private lastTapCoord: TileCoord | null = null;
   private combatLog: string[] = [];
   private dayNightOverlay!: Phaser.GameObjects.Rectangle;
   private scorchedTiles: ScorchedTileData[] = [];
@@ -1000,6 +1007,26 @@ export class BattleScene extends Phaser.Scene {
       const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       const coord = this.screenToTile(worldPt.x, worldPt.y);
       if (coord) {
+        const nowTap = Date.now();
+        const isSameTile =
+          this.lastTapCoord !== null &&
+          this.lastTapCoord.col === coord.col &&
+          this.lastTapCoord.row === coord.row;
+        const isEmptyGround =
+          !this.units.some((u) => u.hp > 0 && u.col === coord.col && u.row === coord.row) &&
+          !this.towers.some((t) => t.hp > 0 && t.col === coord.col && t.row === coord.row) &&
+          !isCitadelTile(coord.col, coord.row);
+        if (isSameTile && isEmptyGround && nowTap - this.lastTapAt < 320 && !this.selectedUnitId) {
+          this.lastTapAt = 0;
+          this.lastTapCoord = null;
+          const nextZoom = this.cameraZoom > this.fitZoom * 1.25 ? this.fitZoom : Math.min(this.maxZoom, this.fillZoom * 1.45);
+          this.applyCameraZoom(nextZoom, nextZoom <= this.fitZoom + 0.02 ? 'fit' : 'custom');
+          this.panCameraToTile(coord.col, coord.row);
+          gameHaptics.light();
+          return;
+        }
+        this.lastTapAt = nowTap;
+        this.lastTapCoord = { col: coord.col, row: coord.row };
         this.handleTileTap(coord.col, coord.row);
       } else {
         this.clearSelection();
@@ -1182,7 +1209,7 @@ export class BattleScene extends Phaser.Scene {
 
   public update(_time: number, delta: number): void {
     const dt = Math.min(0.05, delta / 1000);
-    // Safety watchdog: never allow busyAnimating to permanently hang player input on mobile!
+    // Safety watchdogs: never allow player OR enemy turn animations to permanently hang on mobile!
     if (this.busyAnimating && this.phase === 'player' && this.screenState === 'playing') {
       this.busyWatchdogSec += dt;
       if (this.busyWatchdogSec >= 1.8) {
@@ -1193,6 +1220,17 @@ export class BattleScene extends Phaser.Scene {
       }
     } else {
       this.busyWatchdogSec = 0;
+    }
+
+    if ((this.phase === 'enemy' || this.phase === 'transition') && this.screenState === 'playing') {
+      this.enemyTurnWatchdogSec += dt;
+      if (this.enemyTurnWatchdogSec >= 4.5) {
+        this.enemyTurnWatchdogSec = 0;
+        this.busyAnimating = false;
+        this.finishEnemyTurn();
+      }
+    } else {
+      this.enemyTurnWatchdogSec = 0;
     }
 
     this.ambientTime += dt;
@@ -1837,6 +1875,9 @@ export class BattleScene extends Phaser.Scene {
       this.busyAnimating = false;
       this.redrawCommanderAura();
       this.refreshAllPlayerAuraVisuals();
+      if (this.screenState === 'playing' && this.citadelHp > 0) {
+        this.waveCheckpoint = this.buildBattleSavePayload();
+      }
       this.redrawFogOfWar();
       this.spawnFloatingText(targetPos.x, targetPos.y - 18, 'MOVE UNDONE', '#93c5fd');
       this.selectUnit(unit);
@@ -1952,10 +1993,9 @@ export class BattleScene extends Phaser.Scene {
     });
   }
 
-  private saveBattleState(): void {
-    if (this.screenState !== 'playing' || this.citadelHp <= 0) return;
+  private buildBattleSavePayload(): BattleSaveData {
     if (!this.activeSaveSlotId) this.activeSaveSlotId = `slot_${Date.now()}`;
-    const payload: BattleSaveData = {
+    return {
       version: 1,
       saveSlotId: this.activeSaveSlotId,
       savedAt: Date.now(),
@@ -2013,7 +2053,23 @@ export class BattleScene extends Phaser.Scene {
       trapsTriggered: this.trapsTriggeredThisBattle,
       villagesCaptured: this.villagesCapturedThisBattle,
     };
-    writeBattleSave(payload);
+  }
+
+  private saveBattleState(): void {
+    if (this.screenState !== 'playing' || this.citadelHp <= 0) return;
+    writeBattleSave(this.buildBattleSavePayload());
+  }
+
+  public retryCurrentWave(): boolean {
+    if (!this.waveCheckpoint) return false;
+    const ckpt = this.waveCheckpoint;
+    writeBattleSave(ckpt);
+    const ok = this.continueSavedBattle(ckpt.saveSlotId);
+    if (ok) {
+      this.waveCheckpoint = ckpt;
+      gameEvents.emit('banner', { text: `↺ RETRYING WAVE ${ckpt.wave}!`, kind: 'era' });
+    }
+    return ok;
   }
 
   public deleteSavedBattleSlot(slotId: string): void {
@@ -2281,6 +2337,10 @@ export class BattleScene extends Phaser.Scene {
     this.pendingPromotion = null;
     this.combatLog = [];
     this.dangerZoneEnabled = false;
+    this.totalDamageDealt = 0;
+    this.unitsLost = 0;
+    this.totalGoldEarned = 0;
+    this.waveCheckpoint = null;
     if (!beginPlaying) {
       this.hotseatMode = false;
       this.customRules = null;
@@ -7340,6 +7400,9 @@ export class BattleScene extends Phaser.Scene {
     reducedByPhalanx = false
   ): void {
     defender.hp = Math.max(0, defender.hp - damage);
+    if (isFromPlayer) {
+      this.totalDamageDealt += damage;
+    }
 
     const pos = this.tileToScreen(defender.col, defender.row);
     this.spawnBurst(pos.x, pos.y, isFromPlayer ? 0xfbbf24 : 0xef4444, isSplash ? 7 : 10);
@@ -7394,6 +7457,7 @@ export class BattleScene extends Phaser.Scene {
       if (defender.faction === 'enemy') {
         this.kills += 1;
         this.gold += defender.goldReward;
+        this.totalGoldEarned += defender.goldReward;
         this.pushCombatLog(`${killerUnit ? killerUnit.name : 'Defence'} slew ${defender.name}`);
         gameAudio.playSfx('enemy_defeated', 0.9);
         this.spawnFloatingText(pos.x, pos.y - 32, `+${defender.goldReward} Gold`, '#fde047', 110);
@@ -7459,12 +7523,15 @@ export class BattleScene extends Phaser.Scene {
             this.awardCommanderXp(defender.isBoss ? 30 : 15);
           }
         }
-      } else if (defender.isCommander) {
-        this.commanderDeaths += 1;
-        this.commanderLastLevel = defender.level ?? 1;
-        this.commanderLastXp = defender.xp ?? 0;
-        gameHaptics.heavy();
-        this.redrawCommanderAura();
+      } else {
+        this.unitsLost += 1;
+        if (defender.isCommander) {
+          this.commanderDeaths += 1;
+          this.commanderLastLevel = defender.level ?? 1;
+          this.commanderLastXp = defender.xp ?? 0;
+          gameHaptics.heavy();
+          this.redrawCommanderAura();
+        }
       }
       // Ancient Empires Tombstone: non-boss, non-skeleton units leave a Tombstone for 2 turns
       if (!defender.isBoss && defender.kind !== 'skeleton' && !defender.isFlying) {
@@ -7494,6 +7561,13 @@ export class BattleScene extends Phaser.Scene {
     const lungeY = startY + (targetY - startY) * 0.35;
     const outDur = Math.max(16, Math.round(95 / speedMult));
     const backDur = Math.max(16, Math.round(110 / speedMult));
+    let lungeDone = false;
+    const finishLungeImpact = () => {
+      if (lungeDone) return;
+      lungeDone = true;
+      onImpact();
+    };
+    window.setTimeout(finishLungeImpact, Math.max(220, outDur + backDur + 160));
 
     this.tweens.add({
       targets: v.container,
@@ -7502,7 +7576,7 @@ export class BattleScene extends Phaser.Scene {
       duration: outDur,
       ease: 'Quad.easeOut',
       onComplete: () => {
-        onImpact();
+        finishLungeImpact();
         if (v.container.active) {
           this.tweens.add({
             targets: v.container,
@@ -7965,7 +8039,10 @@ export class BattleScene extends Phaser.Scene {
           this.fieldOutposts.splice(i, 1);
           this.spawnBurst(opPos.x, opPos.y, 0xef4444, 12);
           this.spawnFloatingText(opPos.x, opPos.y - 22, 'OUTPOST DESTROYED!', '#f87171');
-          this.redrawFogOfWar();
+          if (this.screenState === 'playing' && this.citadelHp > 0) {
+        this.waveCheckpoint = this.buildBattleSavePayload();
+      }
+      this.redrawFogOfWar();
         } else {
           this.spawnFloatingText(opPos.x, opPos.y - 18, `OUTPOST -${attacker.atk}`, '#fca5a5');
         }
@@ -8032,6 +8109,7 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private runEnemyTurnQueue(enemies: UnitData[], index: number): void {
+    this.enemyTurnWatchdogSec = 0;
     if (this.screenState !== 'playing') return;
 
     if (index >= enemies.length) {
@@ -8445,6 +8523,7 @@ export class BattleScene extends Phaser.Scene {
     const turnGold =
       this.playerFaction === 'persia' ? Math.round(TURN_GOLD_INCOME * 1.25) : TURN_GOLD_INCOME;
     this.gold += turnGold;
+    this.totalGoldEarned += turnGold;
     this.wood += TURN_WOOD_INCOME;
     const cPos = this.tileToScreen(CITADEL_POS.col, CITADEL_POS.row);
     this.spawnFloatingText(cPos.x, cPos.y - 28, `+${turnGold} Gold +${TURN_WOOD_INCOME} Wood`, '#fde047');
@@ -8938,6 +9017,11 @@ export class BattleScene extends Phaser.Scene {
         bestWave: this.bestWave,
         kills: this.kills,
         turn: this.turn,
+        totalDamageDealt: this.totalDamageDealt,
+        unitsLost: this.unitsLost,
+        totalGoldEarned: this.totalGoldEarned,
+        villagesCaptured: this.villagesCapturedThisBattle,
+        canRetryWave: this.waveCheckpoint !== null,
         citadelHp: this.citadelHp,
         citadelMaxHp: this.citadelMaxHp,
         eraLabel: ERA_CONFIG[this.era].label,

@@ -1683,6 +1683,11 @@ async function boot(): Promise<void> {
       eraLabel?: string;
       mvpUnit?: { name: string; iconPath: string; kills: number; veterancy: number } | null;
       towersBuilt?: number;
+      totalDamageDealt?: number;
+      unitsLost?: number;
+      totalGoldEarned?: number;
+      villagesCaptured?: number;
+      canRetryWave?: boolean;
     }) => {
       const maxW = data.maxWaves ?? 10;
       const stageNum = data.campaignStage ?? null;
@@ -1749,6 +1754,18 @@ async function boot(): Promise<void> {
       statKills.textContent = String(data.kills);
       statEra.textContent = data.eraLabel ?? 'Bronze Age';
       statBestWave.textContent = String(data.bestWave ?? data.wave);
+      const statDmg = document.getElementById('stat-dmg');
+      const statLost = document.getElementById('stat-lost');
+      const statGold = document.getElementById('stat-gold');
+      const statVil = document.getElementById('stat-villages');
+      if (statDmg) statDmg.textContent = String(data.totalDamageDealt ?? 0);
+      if (statLost) statLost.textContent = String(data.unitsLost ?? 0);
+      if (statGold) statGold.textContent = String(data.totalGoldEarned ?? 0);
+      if (statVil) statVil.textContent = String(data.villagesCaptured ?? 0);
+      const btnRetryWave = document.getElementById('btn-retry-wave');
+      if (btnRetryWave) {
+        btnRetryWave.classList.toggle('hud-hidden', data.victory || !data.canRetryWave);
+      }
     }
   );
 
@@ -2481,6 +2498,109 @@ async function boot(): Promise<void> {
     saveCustomMap(cfg);
     studioOverlay?.classList.add('hud-hidden');
     battleScene.startCustomMapGame(cfg);
+  });
+
+  // Custom Map Share Code (COPY / IMPORT)
+  document.getElementById('btn-studio-copy')?.addEventListener('click', () => {
+    const cfg = buildStudioConfig();
+    const code = btoa(unescape(encodeURIComponent(JSON.stringify(cfg))));
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code).catch(() => {});
+    }
+    window.prompt('Copy this Custom Map Share Code:', code);
+    showBanner('MAP CODE COPIED!', 'era');
+  });
+  document.getElementById('btn-studio-import')?.addEventListener('click', () => {
+    const raw = window.prompt('Paste Custom Map Share Code:');
+    if (!raw || !raw.trim()) return;
+    try {
+      const parsed = JSON.parse(decodeURIComponent(escape(atob(raw.trim())))) as CustomMapConfig;
+      if (!parsed || !Array.isArray(parsed.rawMap) || typeof parsed.size !== 'number') {
+        showBanner('INVALID MAP CODE!', 'boss');
+        return;
+      }
+      saveCustomMap(parsed);
+      renderStudioSavedMaps();
+      gameAudio.playSfx('gold_pickup', 0.9);
+      showBanner(`IMPORTED: ${parsed.name.toUpperCase()}!`, 'era');
+    } catch {
+      showBanner('INVALID MAP CODE!', 'boss');
+    }
+  });
+
+  // Retry Wave Button on Game Over
+  document.getElementById('btn-retry-wave')?.addEventListener('click', () => {
+    gameAudio.unlockAudio();
+    gameAudio.playSfx('select', 0.85);
+    endOverlay.classList.add('hud-hidden');
+    battleScene.retryCurrentWave();
+  });
+
+  // Language Toggle (EN / ID) persisted in localStorage
+  let currentLang: 'en' | 'id' =
+    typeof window !== 'undefined' && window.localStorage?.getItem('citadel_lang_v1') === 'id' ? 'id' : 'en';
+  const applyLanguage = () => {
+    const isId = currentLang === 'id';
+    const langBtn = document.getElementById('btn-set-lang');
+    if (langBtn) langBtn.textContent = isId ? 'ID' : 'EN';
+    const setTxt = (id: string, en: string, idTxt: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = isId ? idTxt : en;
+    };
+    setTxt('btn-quick-battle', '⚔ BATTLE', '⚔ BERTEMPUR');
+    setTxt('btn-endless-start', '∞ ENDLESS', '∞ TANPA BATAS');
+    setTxt('btn-open-skirmish', 'SKIRMISH & CONQUEST SETUP', 'ATUR SKIRMISH & CONQUEST');
+    setTxt('btn-continue', 'CONTINUE BATTLE', 'LANJUTKAN PERANG');
+    setTxt('btn-pause-resume', 'RESUME BATTLE', 'LANJUTKAN');
+    setTxt('btn-pause-restart', 'RESTART BATTLE', 'ULANGI PERANG');
+    setTxt('btn-pause-menu-home', 'SAVE & MAIN MENU', 'SIMPAN & MENU UTAMA');
+    setTxt('btn-retry-wave', '↺ RETRY WAVE', '↺ ULANGI WAVE');
+    setTxt('btn-main-menu', 'MAIN MENU', 'MENU UTAMA');
+  };
+  applyLanguage();
+  document.getElementById('btn-set-lang')?.addEventListener('click', () => {
+    currentLang = currentLang === 'en' ? 'id' : 'en';
+    try {
+      window.localStorage?.setItem('citadel_lang_v1', currentLang);
+    } catch {
+      // ignore
+    }
+    applyLanguage();
+    gameAudio.playSfx('select', 0.8);
+  });
+
+  // Backup & Restore Progress (Medals, Campaign, Upgrades, Best Wave, Custom Maps)
+  document.getElementById('btn-export-save')?.addEventListener('click', () => {
+    try {
+      const bundle: Record<string, string | null> = {
+        prog: window.localStorage.getItem('citadel_of_ages_progression_v1'),
+        best: window.localStorage.getItem('citadel_of_ages_best_wave_v1'),
+        maps: window.localStorage.getItem('citadel_of_ages_custom_maps_v1'),
+      };
+      const code = btoa(unescape(encodeURIComponent(JSON.stringify(bundle))));
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(code).catch(() => {});
+      }
+      window.prompt('Copy your Backup Save Code (keep it safe):', code);
+      showBanner('BACKUP CODE READY!', 'era');
+    } catch {
+      showBanner('BACKUP FAILED', 'boss');
+    }
+  });
+  document.getElementById('btn-import-save')?.addEventListener('click', () => {
+    const raw = window.prompt('Paste your Backup Save Code:');
+    if (!raw || !raw.trim()) return;
+    try {
+      const bundle = JSON.parse(decodeURIComponent(escape(atob(raw.trim())))) as Record<string, string | null>;
+      if (bundle.prog) window.localStorage.setItem('citadel_of_ages_progression_v1', bundle.prog);
+      if (bundle.best) window.localStorage.setItem('citadel_of_ages_best_wave_v1', bundle.best);
+      if (bundle.maps) window.localStorage.setItem('citadel_of_ages_custom_maps_v1', bundle.maps);
+      gameAudio.playSfx('era_fanfare', 0.85);
+      showBanner('SAVE RESTORED! RELOADING...', 'era');
+      window.setTimeout(() => window.location.reload(), 900);
+    } catch {
+      showBanner('INVALID BACKUP CODE!', 'boss');
+    }
   });
 
   ctxClose.addEventListener('click', () => {

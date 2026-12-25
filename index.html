@@ -683,6 +683,12 @@
       cursor: pointer;
     }
 
+    #hud-layer {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
     .ctx-filter-tabs {
       display: flex;
       gap: 4px;
@@ -2030,7 +2036,13 @@
         min-height: 28px;
         font-size: 12px;
       }
-      .ctx-filter-tabs {
+      #hud-layer {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
+    .ctx-filter-tabs {
       display: flex;
       gap: 4px;
       margin-bottom: 6px;
@@ -2207,7 +2219,13 @@
         min-width: 44px;
         padding: 4px 8px;
       }
-      .ctx-filter-tabs {
+      #hud-layer {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+    }
+    .ctx-filter-tabs {
       display: flex;
       gap: 4px;
       margin-bottom: 6px;
@@ -3611,6 +3629,14 @@
         <span>UNIT ANIMATIONS (OFF = FASTEST)</span>
         <button id="btn-set-anims" class="fog-toggle-btn active" type="button">ON</button>
       </div>
+      <div class="settings-row">
+        <span>LANGUAGE / BAHASA</span>
+        <button id="btn-set-lang" class="fog-toggle-btn active" type="button">EN</button>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 2px;">
+        <button id="btn-export-save" class="cta-btn secondary-btn" type="button" style="font-size: 9px; padding: 7px 6px; min-height: 32px;">📤 BACKUP SAVE</button>
+        <button id="btn-import-save" class="cta-btn secondary-btn" type="button" style="font-size: 9px; padding: 7px 6px; min-height: 32px;">📥 RESTORE SAVE</button>
+      </div>
       <button id="btn-settings-close" class="doctrine-cancel" type="button" style="margin-top: 6px;">BACK</button>
     </div>
   </div>
@@ -3667,6 +3693,10 @@
         <button id="btn-studio-save" class="cta-btn secondary-btn" type="button" style="font-size: 10px;">SAVE MAP</button>
         <button id="btn-studio-play" class="cta-btn" type="button" style="font-size: 10px;">▶ PLAY CUSTOM MAP</button>
       </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+        <button id="btn-studio-copy" class="cta-btn secondary-btn" type="button" style="font-size: 9px; padding: 6px; min-height: 30px;">📋 COPY SHARE CODE</button>
+        <button id="btn-studio-import" class="cta-btn secondary-btn" type="button" style="font-size: 9px; padding: 6px; min-height: 30px;">📥 IMPORT CODE</button>
+      </div>
       <div id="studio-saved-list" style="display: flex; flex-direction: column; gap: 4px; max-height: 92px; overflow-y: auto; margin-top: 4px;"></div>
       <button id="btn-studio-close" class="doctrine-cancel" type="button">BACK</button>
     </div>
@@ -3693,8 +3723,13 @@
         <div>ENEMIES DEFEATED<span class="stat-box-val" id="stat-kills">0</span></div>
         <div>ERA REACHED<span class="stat-box-val" id="stat-era">Bronze Age</span></div>
         <div>BEST WAVE<span class="stat-box-val" id="stat-best-wave">0</span></div>
+        <div>DAMAGE DEALT<span class="stat-box-val" id="stat-dmg">0</span></div>
+        <div>UNITS LOST<span class="stat-box-val" id="stat-lost">0</span></div>
+        <div>GOLD EARNED<span class="stat-box-val" id="stat-gold">0</span></div>
+        <div>VILLAGES CAPTURED<span class="stat-box-val" id="stat-villages">0</span></div>
       </div>
       <div class="end-cta-group">
+        <button id="btn-retry-wave" class="cta-btn continue-btn hud-hidden" type="button">↺ RETRY WAVE</button>
         <button id="btn-next-stage" class="cta-btn continue-btn hud-hidden" type="button">NEXT STAGE</button>
         <button id="btn-endless" class="cta-btn endless-btn hud-hidden" type="button">CONTINUE ENDLESS</button>
         <button id="btn-restart" class="cta-btn" type="button">RESTART</button>
