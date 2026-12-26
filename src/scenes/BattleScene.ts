@@ -2585,18 +2585,19 @@ export class BattleScene extends Phaser.Scene {
                 : groundKey;
         const img = this.add.image(0, 0, baseKey).setOrigin(0.5);
 
-        // Biome-specific visual tinting for cohesive atmosphere
+        // Biome-specific organic visual tinting (deterministic micro-variation reduces tiling on large maps)
+        const organicHash = (col * 31 + row * 17 + col * row * 7) % 5;
         if (terrain === 'grass' || terrain === 'forest' || terrain === 'hills') {
           if (biome === 'forest') {
-            img.setTint((col + row) % 2 === 1 ? 0xcfe8c8 : 0xdbf0d5);
-          } else if (biome === 'grassland' && (col + row) % 2 === 1) {
-            img.setTint(0xf2f4e8);
-          } else if (biome === 'desert' && (col + row) % 2 === 1) {
-            img.setTint(0xf7ecd2);
-          } else if (biome === 'highland' && (col + row) % 2 === 1) {
-            img.setTint(0xebf2fa);
-          } else if (biome === 'volcanic' && (col + row) % 2 === 1) {
-            img.setTint(0xe8deda);
+            img.setTint(organicHash === 0 ? 0xc6e2be : organicHash === 2 ? 0xd2ebcb : 0xdbf0d5);
+          } else if (biome === 'grassland') {
+            img.setTint(organicHash === 0 ? 0xebeedf : organicHash === 2 ? 0xf5f7ec : 0xffffff);
+          } else if (biome === 'desert') {
+            img.setTint(organicHash === 0 ? 0xf2e4c4 : organicHash === 2 ? 0xfaefd6 : 0xffffff);
+          } else if (biome === 'highland') {
+            img.setTint(organicHash === 0 ? 0xe4edf7 : organicHash === 2 ? 0xf1f6fc : 0xffffff);
+          } else if (biome === 'volcanic') {
+            img.setTint(organicHash === 0 ? 0xdfd3ce : organicHash === 2 ? 0xeee4e0 : 0xffffff);
           }
         } else if (terrain === 'road') {
           if (biome === 'desert') {
@@ -6806,6 +6807,87 @@ export class BattleScene extends Phaser.Scene {
     return true;
   }
 
+  public decreeWarRally(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.gold < 80) return false;
+    this.gold -= 80;
+    gameAudio.playFactionHorn(this.playerFaction);
+    gameHaptics.medium();
+    for (const u of this.units) {
+      if (u.hp > 0 && u.faction === 'player') {
+        u.rallyBuffTurns = Math.max(u.rallyBuffTurns ?? 0, 1);
+        this.refreshUnitVisual(u);
+        const pos = this.tileToScreen(u.col, u.row);
+        this.playVfxAnim('fx_war_aura', pos.x, pos.y - 4, 1.0);
+      }
+    }
+    this.pushCombatLog('Imperial War Decree (+20% ATK all units)');
+    gameEvents.emit('banner', { text: '⚔ WAR DECREE — ALL UNITS +20% ATK (1T)!', kind: 'era' });
+    this.saveBattleState();
+    this.emitHud();
+    return true;
+  }
+
+  public decreeMassRepair(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.wood < 70) return false;
+    let repairedAny = false;
+    for (const t of this.towers) {
+      if (t.hp > 0 && t.hp < t.maxHp) {
+        t.hp = Math.min(t.maxHp, t.hp + 30);
+        this.refreshTowerVisual(t);
+        const p = this.tileToScreen(t.col, t.row);
+        this.playVfxAnim('fx_heal', p.x, p.y - 4, 1.0);
+        this.spawnFloatingText(p.x, p.y - 22, '+30 HP', '#4ade80');
+        repairedAny = true;
+      }
+    }
+    for (const b of this.barricades) {
+      if (b.hp > 0 && b.hp < b.maxHp) {
+        b.hp = Math.min(b.maxHp, b.hp + 30);
+        this.refreshBarricadeVisual(b);
+        const p = this.tileToScreen(b.col, b.row);
+        this.spawnFloatingText(p.x, p.y - 20, '+30 HP', '#4ade80');
+        repairedAny = true;
+      }
+    }
+    if (!repairedAny) return false;
+    this.wood -= 70;
+    gameAudio.playSfx('tower_build');
+    gameHaptics.medium();
+    this.pushCombatLog('Mass Repair (+30 HP all fortifications)');
+    gameEvents.emit('banner', { text: '🛡 MASS REPAIR — ALL FORTIFICATIONS +30 HP!', kind: 'era' });
+    this.saveBattleState();
+    this.emitHud();
+    return true;
+  }
+
+  public decreeSiegeBarrage(): boolean {
+    if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
+    if (this.gold < 100 || this.wood < 60) return false;
+    const targets = this.units
+      .filter((u) => u.hp > 0 && u.faction === 'enemy')
+      .sort((a, b) => manhattan({ col: a.col, row: a.row }, CITADEL_POS) - manhattan({ col: b.col, row: b.row }, CITADEL_POS))
+      .slice(0, 3);
+    if (targets.length === 0) return false;
+    this.gold -= 100;
+    this.wood -= 60;
+    gameAudio.playSfx('catapult_explosion', 1.05);
+    gameHaptics.heavy();
+    this.cameras.main.shake(180, 0.007);
+    for (const foe of targets) {
+      const p = this.tileToScreen(foe.col, foe.row);
+      this.playVfxAnim('fx_explosion', p.x, p.y - 6, 1.4);
+      this.applyDamageToUnit(foe, 18, true, false, false, true);
+    }
+    this.pushCombatLog(`Siege Barrage struck ${targets.length} invaders!`);
+    gameEvents.emit('banner', { text: `☄ SIEGE BARRAGE — ${targets.length} FOES HIT!`, kind: 'boss' });
+    this.checkVictoryCondition();
+    this.saveBattleState();
+    this.emitHud();
+    return true;
+  }
+
   public fortifyCitadelWithWood(): boolean {
     if (this.screenState !== 'playing' || this.phase !== 'player' || this.busyAnimating) return false;
     if (this.wood < 45 || this.citadelHp >= this.citadelMaxHp) return false;
@@ -7214,6 +7296,11 @@ export class BattleScene extends Phaser.Scene {
       } else {
         this.triggerSpikeTrapAt(defender, destCol, destRow);
       }
+    } else if (isInsideGrid(destCol, destRow) && getTerrainAt(destCol, destRow) === 'water' && !defender.isFlying) {
+      // Water Knockback Slam (Into the Breach style: +15 bonus Water Slam damage!)
+      this.spawnBurst(dPos.x, dPos.y, 0x38bdf8, 16);
+      this.spawnFloatingText(dPos.x, dPos.y - 30, '🌊 WATER SLAM! -15', '#38bdf8', 70);
+      this.applyDamageToUnit(defender, 15, true, false, false, false, attacker);
     } else {
       // Blocked tile behind enemy -> deal bonus collision damage!
       this.spawnFloatingText(dPos.x, dPos.y - 30, `CRASH! -${ELEPHANT_COLLISION_DAMAGE}`, '#fb923c', 70);
@@ -8049,6 +8136,56 @@ export class BattleScene extends Phaser.Scene {
       }
     }
 
+    // 2d. Signature Boss Skills every 3 turns (Earthquake Slam / Solar Flame Breath / Warlord Call)!
+    if (this.turn % 3 === 0) {
+      const bosses = this.units.filter((u) => u.hp > 0 && u.faction === 'enemy' && u.isBoss);
+      for (const boss of bosses) {
+        const bp = this.tileToScreen(boss.col, boss.row);
+        if (boss.kind === 'enemy_colossus') {
+          this.playVfxAnim('fx_earthquake', bp.x, bp.y, 1.65);
+          this.cameras.main.shake(180, 0.007);
+          this.spawnFloatingText(bp.x, bp.y - 36, '🌋 EARTHQUAKE SLAM!', '#fb923c');
+          this.pushCombatLog('Siege Colossus unleashed Earthquake Slam!');
+          for (const pu of this.units) {
+            if (pu.hp > 0 && pu.faction === 'player' && manhattan({ col: pu.col, row: pu.row }, { col: boss.col, row: boss.row }) <= 2) {
+              pu.slowTurns = Math.max(pu.slowTurns ?? 0, 1);
+              this.applyDamageToUnit(pu, 14, false, false, false, true);
+            }
+          }
+        } else if (boss.kind === 'enemy_wyvern') {
+          this.spawnFloatingText(bp.x, bp.y - 36, '🔥 FLAME BREATH!', '#f97316');
+          this.pushCombatLog('Dread Wyvern breathed fire across the line!');
+          for (let step = 1; step <= 3; step++) {
+            const nr = boss.row + step;
+            if (!isInsideGrid(boss.col, nr)) break;
+            const fp = this.tileToScreen(boss.col, nr);
+            this.playVfxAnim('fx_fireball', fp.x, fp.y - 4, 1.15);
+            this.addScorchedTile(boss.col, nr, 2);
+            const hit = this.units.find((u) => u.hp > 0 && u.faction === 'player' && u.col === boss.col && u.row === nr);
+            if (hit) {
+              hit.burnTurns = 2;
+              hit.burnDmg = 6;
+              this.applyDamageToUnit(hit, 12, false, false, false, true);
+            }
+          }
+        } else if (boss.kind === 'raider_warlord' || boss.kind === 'siege_warlord') {
+          let summoned = 0;
+          for (let i = 0; i < 2; i++) {
+            const open = this.findNearestOpenTile(boss.col, boss.row);
+            if (open) {
+              this.spawnEnemyUnit('raider', open.col, open.row, Math.floor(this.wave * 1.5), 0);
+              summoned += 1;
+            }
+          }
+          if (summoned > 0) {
+            this.playVfxAnim('fx_war_aura', bp.x, bp.y - 6, 1.45);
+            this.spawnFloatingText(bp.x, bp.y - 36, '📯 WARLORD CALL!', '#fca5a5');
+            this.pushCombatLog(`${boss.name} summoned ${summoned} Raider escorts!`);
+          }
+        }
+      }
+    }
+
     // 3. Conquest Mode: Enemy War Fortress fires defensive arrows (Range 2, 12 DMG)
     if (this.enemyFortress && this.enemyFortress.hp > 0) {
       const fPos = this.enemyFortress;
@@ -8096,6 +8233,7 @@ export class BattleScene extends Phaser.Scene {
     this.phase = 'enemy';
     this.infoTitle = 'ENEMY TURN';
     this.infoSub = 'Invaders advance toward the Citadel...';
+    gameEvents.emit('turn-banner', { kind: 'enemy', text: '⚔ ENEMY TURN' });
     this.emitHud();
 
     this.applyEnemyStartOfTurnEffects();
@@ -8437,6 +8575,9 @@ export class BattleScene extends Phaser.Scene {
           }
           this.redrawTerritoryBorder();
           gameHaptics.heavy();
+          this.playVfxAnim('fx_explosion', tPos.x, tPos.y - 6, 1.5);
+          this.playVfxAnim('fx_earthquake', tPos.x, tPos.y, 1.35);
+          this.cameras.main.shake(180, 0.007);
           this.spawnFloatingText(tPos.x, tPos.y - 32, 'TOWER DESTROYED!', '#f87171');
         } else {
           this.refreshTowerVisual(tower);
@@ -8510,6 +8651,7 @@ export class BattleScene extends Phaser.Scene {
     if (this.screenState !== 'playing') return;
 
     this.turn += 1;
+    gameEvents.emit('turn-banner', { kind: 'player', text: `🛡 TURN ${this.turn} — YOUR TURN` });
 
     // Decrement Commander Rally Cry cooldown & Forced March turns
     if (this.rallyCryCooldown > 0) {

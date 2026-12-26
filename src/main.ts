@@ -1534,6 +1534,12 @@ async function boot(): Promise<void> {
     if (mktWoodEl) mktWoodEl.textContent = String(snap.wood);
     if (btnW2G) btnW2G.disabled = snap.phase !== 'player' || snap.wood < 40;
     if (btnG2W) btnG2W.disabled = snap.phase !== 'player' || snap.gold < 40;
+    const btnDecRally = document.getElementById('btn-decree-rally') as HTMLButtonElement | null;
+    const btnDecRepair = document.getElementById('btn-decree-repair') as HTMLButtonElement | null;
+    const btnDecBarrage = document.getElementById('btn-decree-barrage') as HTMLButtonElement | null;
+    if (btnDecRally) btnDecRally.disabled = snap.phase !== 'player' || snap.gold < 80;
+    if (btnDecRepair) btnDecRepair.disabled = snap.phase !== 'player' || snap.wood < 70;
+    if (btnDecBarrage) btnDecBarrage.disabled = snap.phase !== 'player' || snap.gold < 100 || snap.wood < 60;
 
     // Sync Settings & Pause toggles
     const syncToggle = (id: string, on: boolean) => {
@@ -1650,6 +1656,19 @@ async function boot(): Promise<void> {
     } else {
       showBanner(payload.text, payload.kind ?? 'wave');
     }
+  });
+
+  let turnBannerTimer: number | null = null;
+  gameEvents.on('turn-banner', (payload: { kind: 'player' | 'enemy'; text: string }) => {
+    const el = document.getElementById('turn-banner');
+    if (!el) return;
+    el.textContent = payload.text;
+    el.classList.remove('turn-player', 'turn-enemy', 'visible');
+    el.classList.add(payload.kind === 'enemy' ? 'turn-enemy' : 'turn-player', 'visible');
+    if (turnBannerTimer !== null) window.clearTimeout(turnBannerTimer);
+    turnBannerTimer = window.setTimeout(() => {
+      el.classList.remove('visible');
+    }, 680);
   });
 
   gameEvents.on('commander-callout', (payload: CommanderCalloutPayload) => {
@@ -2260,6 +2279,15 @@ async function boot(): Promise<void> {
   });
   document.getElementById('btn-trade-g2w')?.addEventListener('click', () => {
     battleScene.tradeGoldForWood();
+  });
+  document.getElementById('btn-decree-rally')?.addEventListener('click', () => {
+    if (battleScene.decreeWarRally()) marketOverlay?.classList.add('hud-hidden');
+  });
+  document.getElementById('btn-decree-repair')?.addEventListener('click', () => {
+    if (battleScene.decreeMassRepair()) marketOverlay?.classList.add('hud-hidden');
+  });
+  document.getElementById('btn-decree-barrage')?.addEventListener('click', () => {
+    if (battleScene.decreeSiegeBarrage()) marketOverlay?.classList.add('hud-hidden');
   });
 
   // Settings Modal & Pause Toggles
